@@ -182,6 +182,19 @@ export class Node {
     return { device: this.device, peers: [...local, ...this.network.peers()] };
   }
 
+  /** Lists active local sessions for one harness, including their harness session ids. */
+  sessions(harness: string): Api["sessions"]["result"] {
+    const cutoff = this.now() - LISTED_MS;
+    const sessions = this.store
+      .agents()
+      .filter(
+        (agent) =>
+          agent.harness === harness && (this.attachments.has(agent.name) || (agent.open && agent.seenAt > cutoff)),
+      )
+      .map(({ name, session, cwd }) => ({ name, session, cwd, online: this.attachments.has(name) }));
+    return { sessions };
+  }
+
   /** Drops expired messages and forgotten agents. */
   prune(): void {
     this.store.prune(this.now(), new Set(this.attachments.keys()));

@@ -29,7 +29,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           version="${GITHUB_REF_NAME#v}"
-          for manifest in packages/cli/package.json plugins/claude-code/.claude-plugin/plugin.json; do
+          for manifest in packages/cli/package.json plugins/claude-code/.claude-plugin/plugin.json plugins/antigravity/plugin.json; do
             found="$(jq -r .version "$manifest")"
             if [ "$found" != "$version" ]; then
               echo "::error::$manifest is at $found, but the tag is $GITHUB_REF_NAME"

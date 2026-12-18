@@ -46,6 +46,7 @@ for a fault in the node. The operations and their types are the `Api` type in `a
 | `send`      | Send a message. The result says whether the recipient is `live`, `idle` or `remote`. |
 | `take`      | Return the caller's waiting messages and mark them delivered.                        |
 | `peers`     | Reachable agents on this device and, if networked, on the others.                    |
+| `sessions`  | Active local sessions for one `harness`, including their harness session ids.        |
 | `stop`      | Shut the node down.                                                                  |
 | `network.*` | Found, join, inspect and leave a network; approve and revoke devices.                |
 

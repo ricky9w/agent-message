@@ -1,0 +1,7 @@
+{
+  "display_name": "agent-message bridge",
+  "description": "Starts new Antigravity conversations in any project on demand and wakes idle ones for agent-message.",
+  "command": "/bin/sh",
+  "args": ["-c", "PATH=\"$HOME/.bun/bin:$PATH\" exec agent-message sidecar"],
+  "restart_policy": "always"
+}

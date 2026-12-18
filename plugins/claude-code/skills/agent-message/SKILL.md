@@ -45,3 +45,31 @@ a message back.
 - Sending returns as soon as the message is accepted. A reply, if any, arrives later as a new
   message; carry on with your work rather than waiting for it.
 - A message is limited to 64 KiB of text.
+
+## Starting a new Antigravity App conversation
+
+When the Antigravity App sidecar bridge is enabled, a `live` agent named `agy` (or `agy@<device>`)
+appears in `agent-message peers`. Send it a message to open a new top-level GUI conversation in any
+Antigravity project (for example, handing an implementation plan to Gemini Neon):
+
+```sh
+# List available Antigravity projects
+agent-message send agy "projects"
+
+# Start a conversation with explicit options (header + --- + prompt; JSON also works)
+agent-message send agy - <<'EOF'
+project: my-project
+model: neon
+title: Implement auth refactor
+---
+<full plan and requirements>
+EOF
+```
+
+- `project` accepts a project name, folder path (longest prefix match), or project UUID. If omitted,
+  the bridge infers the project from your working directory.
+- `model` defaults to `gemini-4-neon-high`. Shortcuts: `neon` (`gemini-4-neon-high`), `neon-xhigh`,
+  `neon-medium`, `neon-low`, `carbon`, `hydrogen`, or any exact model ID from `agy models`.
+- `title` and `name` (optional fixed agent-message name) are optional.
+- The bridge replies with the new conversation's address so you can send follow-ups (idle Antigravity
+  App conversations are woken automatically while the bridge is running).

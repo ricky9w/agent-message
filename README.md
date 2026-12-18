@@ -16,10 +16,12 @@ its context and can answer.
 
 Early. The protocol and the commands may still change.
 
-| Harness     | Receive at next activity (hooks) | Wake when idle (channel)                               |
-| ----------- | -------------------------------- | ------------------------------------------------------ |
-| Claude Code | yes                              | yes, see [Waking idle sessions](#waking-idle-sessions) |
-| Codex       | planned                          | planned                                                |
+| Harness           | Receive at next activity (hooks) | Wake when idle (channel)                               |
+| ----------------- | -------------------------------- | ------------------------------------------------------ |
+| Claude Code       | yes                              | yes, see [Waking idle sessions](#waking-idle-sessions) |
+| Codex             | yes (via `~/.codex/hooks.json`)  | planned                                                |
+| Antigravity (App) | yes                              | yes, via the bundled sidecar bridge                    |
+| Antigravity (CLI) | yes                              | planned                                                |
 
 macOS and Linux are supported. Windows is not.
 
@@ -41,6 +43,29 @@ claude plugin install agent-message@agent-message
 The plugin runs the `agent-message` command, so it must be on the `PATH` that Claude Code sees.
 Allow the command in your Claude Code permissions (`Bash(agent-message:*)`) so that agents can send and
 read without asking each time.
+
+### Codex
+
+Copy `plugins/claude-code/hooks/hooks.json` to `~/.codex/hooks.json` and change `claude` to `codex`,
+then run `/hooks` inside Codex to trust the hooks. Make `plugins/claude-code/skills/agent-message`
+available in `~/.agents/skills/` (or `~/.codex/skills/`).
+
+### Antigravity (App and CLI)
+
+Install or symlink `plugins/antigravity` into `~/.gemini/config/plugins/agent-message`. Both the
+Antigravity App and `agy` CLI load plugins from that directory. Antigravity has no `SessionEnd` hook,
+so closed sessions expire from `agent-message peers` after seven days of inactivity.
+
+To also wake idle **Antigravity App** conversations and let other agents open new GUI conversations
+in any project (via the `agy` bridge agent), enable the plugin sidecar in `~/.gemini/config/config.json`:
+
+```json
+{
+  "sidecars": {
+    "agent-message/bridge": { "enabled": true }
+  }
+}
+```
 
 ## Use
 

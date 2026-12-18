@@ -45,6 +45,11 @@ export type Api = {
    */
   take: { params: { caller: Caller; turn?: "active" | "ending" }; result: { messages: Message[] } };
   peers: { params: Record<string, never>; result: { device: string; peers: Peer[] } };
+  /** Active local sessions for one harness, including their harness session ids (for harness-wide bridges). */
+  sessions: {
+    params: { harness: string };
+    result: { sessions: { name: string; session: string; cwd: string; online: boolean }[] };
+  };
   stop: { params: Record<string, never>; result: Record<string, never> };
   "network.status": { params: Record<string, never>; result: NetworkStatus };
   "network.init": { params: { relay: string; token: string; deviceName?: string }; result: NetworkStatus };

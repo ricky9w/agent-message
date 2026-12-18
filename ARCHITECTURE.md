@@ -30,6 +30,7 @@ on another device is the node's concern, so sending and receiving look the same 
 | `packages/cli`        | The `agent-message` program: the CLI, the node, and the harness adapters.                                                                                                  |
 | `packages/relay`      | The relay: a Cloudflare Worker with one SQLite-backed Durable Object.                                                                                                      |
 | `plugins/claude-code` | The Claude Code plugin: hook configuration, the channel server entry, and the skill.                                                                                       |
+| `plugins/antigravity` | The Antigravity (App and CLI) plugin: native hook configuration, the App sidecar bridge, and the skill.                                                                    |
 | `e2e`                 | End-to-end test with a real relay and two nodes.                                                                                                                           |
 
 ## The node
@@ -77,7 +78,7 @@ capability. It attaches to the node and turns wake events into channel notificat
 message content and offers no tools.
 
 **Identity.** Harnesses export their session id to the commands an agent runs
-(`CLAUDE_CODE_SESSION_ID`, `CODEX_THREAD_ID`), which is how the CLI knows who is sending. The channel
+(`CLAUDE_CODE_SESSION_ID`, `CODEX_THREAD_ID`, `ANTIGRAVITY_CONVERSATION_ID`), which is how the CLI knows who is sending. The channel
 server keeps the session id it was started with while the harness process may move on to another
 session (`/clear`, resume); the node notices when a session-start hook runs under a process that
 already has a channel and moves the channel to the new session.

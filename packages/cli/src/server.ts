@@ -53,6 +53,7 @@ export async function runNode(): Promise<void> {
     send: ({ caller, to, body, replyTo }) => node.send(caller, to, body, replyTo),
     take: ({ caller, turn }) => ({ messages: node.take(caller, turn) }),
     peers: () => node.peers(),
+    sessions: ({ harness }) => node.sessions(harness),
     stop: () => {
       setTimeout(stop, 10);
       return {};

@@ -1,0 +1,9 @@
+{
+  "name": "agent-message",
+  "displayName": "agent-message",
+  "version": "0.1.2",
+  "description": "Lets this session exchange messages with other coding agents, on this machine or across your devices.",
+  "license": "MIT",
+  "repository": "https://github.com/ricky9w/agent-message",
+  "keywords": ["agents", "messaging"]
+}

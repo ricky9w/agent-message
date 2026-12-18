@@ -7,6 +7,7 @@ import { hook } from "./hook.ts";
 import { logPath } from "./paths.ts";
 import { renderMessage } from "./render.ts";
 import { runNode } from "./server.ts";
+import { sidecar } from "./sidecar.ts";
 import { version } from "./version.ts";
 
 const USAGE = `agent-message ${version} — messaging between coding agents
@@ -59,13 +60,14 @@ const print = (data: unknown, text: string) => console.log(flags.json ? JSON.str
 
 /**
  * Who is running this command. Harnesses export their session id to the commands an agent runs.
- * Codex is checked first because a Codex session started from Claude Code inherits both variables.
+ * Codex and Antigravity are checked before Claude Code because either may be launched from it.
  */
 function caller(): Caller {
-  const { AGENT_MESSAGE_AS, CODEX_THREAD_ID, CLAUDE_CODE_SESSION_ID } = process.env;
+  const { AGENT_MESSAGE_AS, CODEX_THREAD_ID, ANTIGRAVITY_CONVERSATION_ID, CLAUDE_CODE_SESSION_ID } = process.env;
   const cwd = process.cwd();
   if (flags.as ?? AGENT_MESSAGE_AS) return { as: flags.as ?? AGENT_MESSAGE_AS, cwd };
   if (CODEX_THREAD_ID) return { harness: "codex", session: CODEX_THREAD_ID, cwd };
+  if (ANTIGRAVITY_CONVERSATION_ID) return { harness: "antigravity", session: ANTIGRAVITY_CONVERSATION_ID, cwd };
   if (CLAUDE_CODE_SESSION_ID) return { harness: "claude", session: CLAUDE_CODE_SESSION_ID, cwd };
   return { cwd };
 }
@@ -222,11 +224,13 @@ async function main(): Promise<void> {
       return devices(first, second);
     case "node":
       return node(first);
-    // The two commands below are run by harness plugins, not by people.
+    // The commands below are run by harness plugins, not by people.
     case "hook":
       return hook(required(first, "harness"));
     case "channel":
       return channel();
+    case "sidecar":
+      return sidecar();
     default:
       throw new ApiError("usage", `Unknown command: ${command}. Run \`agent-message --help\`.`);
   }
