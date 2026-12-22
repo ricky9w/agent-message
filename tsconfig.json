@@ -12,5 +12,5 @@
     "verbatimModuleSyntax": true,
     "allowImportingTsExtensions": true
   },
-  "include": ["packages/protocol", "packages/cli"]
+  "include": ["packages/protocol", "packages/cli", "scripts"]
 }
