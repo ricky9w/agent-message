@@ -12,15 +12,15 @@ import {
 } from "../src/sidecar.ts";
 
 const projects: AntigravityProject[] = [
-  { id: "p-bma", name: "build-my-agent", folders: ["/work/build-my-agent"], isSidecar: false },
-  { id: "p-erp", name: "erp-dev", folders: ["/work/erp-dev"], isSidecar: false },
+  { id: "p-app", name: "app", folders: ["/work/app"], isSidecar: false },
+  { id: "p-api", name: "api", folders: ["/work/api"], isSidecar: false },
   {
-    id: "p-amz",
-    name: "amazon-automation",
-    folders: ["/work/amazon-automation", "/work/erp-dev"],
+    id: "p-web",
+    name: "web",
+    folders: ["/work/web", "/work/api"],
     isSidecar: false,
   },
-  { id: "p-sidecar", name: "agent-message/bridge", folders: ["/work/build-my-agent"], isSidecar: true },
+  { id: "p-sidecar", name: "agent-message/bridge", folders: ["/work/app"], isSidecar: true },
   { id: "default-cli-project", name: "CLI Project", folders: [], isSidecar: false },
 ];
 
@@ -29,31 +29,29 @@ test("parseLaunchRequest handles projects query, JSON, header+body, frontmatter,
   expect(parseLaunchRequest("LIST")).toEqual({ kind: "projects" });
   expect(parseLaunchRequest('{"action":"projects"}')).toEqual({ kind: "projects" });
 
-  expect(
-    parseLaunchRequest('{"project":"erp-dev","model":"neon","title":"Fix","name":"worker","prompt":"Do it"}'),
-  ).toEqual({
-    kind: "launch",
-    project: "erp-dev",
-    model: "neon",
-    title: "Fix",
-    name: "worker",
-    prompt: "Do it",
-  });
+  expect(parseLaunchRequest('{"project":"api","model":"neon","title":"Fix","name":"worker","prompt":"Do it"}')).toEqual(
+    {
+      kind: "launch",
+      project: "api",
+      model: "neon",
+      title: "Fix",
+      name: "worker",
+      prompt: "Do it",
+    },
+  );
 
-  expect(
-    parseLaunchRequest('project: build-my-agent\nmodel: neon-xhigh\ntitle: "Add feature"\n---\nLine 1\nLine 2'),
-  ).toEqual({
+  expect(parseLaunchRequest('project: app\nmodel: neon-xhigh\ntitle: "Add feature"\n---\nLine 1\nLine 2')).toEqual({
     kind: "launch",
-    project: "build-my-agent",
+    project: "app",
     model: "neon-xhigh",
     title: "Add feature",
     name: undefined,
     prompt: "Line 1\nLine 2",
   });
 
-  expect(parseLaunchRequest("---\nproject: erp-dev\n---\nImplement auth")).toEqual({
+  expect(parseLaunchRequest("---\nproject: api\n---\nImplement auth")).toEqual({
     kind: "launch",
-    project: "erp-dev",
+    project: "api",
     model: undefined,
     title: undefined,
     name: undefined,
@@ -67,14 +65,14 @@ test("parseLaunchRequest handles projects query, JSON, header+body, frontmatter,
 });
 
 test("resolveProject matches by id, name, path, and sender cwd while skipping sidecar projects", () => {
-  expect(resolveProject(projects, "p-erp")).toEqual({ ok: true, project: projects[1]! });
-  expect(resolveProject(projects, "BUILD-MY-AGENT")).toEqual({ ok: true, project: projects[0]! });
-  expect(resolveProject(projects, "/work/build-my-agent/projects/agent-message")).toEqual({
+  expect(resolveProject(projects, "p-api")).toEqual({ ok: true, project: projects[1]! });
+  expect(resolveProject(projects, "APP")).toEqual({ ok: true, project: projects[0]! });
+  expect(resolveProject(projects, "/work/app/packages/cli")).toEqual({
     ok: true,
     project: projects[0]!,
   });
-  // Tie-break equal folder length by fewer folders (erp-dev over multi-folder amazon-automation).
-  expect(resolveProject(projects, undefined, "/work/erp-dev/src")).toEqual({ ok: true, project: projects[1]! });
+  // Tie-break equal folder length by fewer folders (api over multi-folder web).
+  expect(resolveProject(projects, undefined, "/work/api/src")).toEqual({ ok: true, project: projects[1]! });
   expect(resolveProject(projects, "agent-message/bridge").ok).toBe(false);
   expect(resolveProject(projects, "nonexistent").ok).toBe(false);
   expect(resolveProject(projects, undefined, "/tmp/other").ok).toBe(false);
