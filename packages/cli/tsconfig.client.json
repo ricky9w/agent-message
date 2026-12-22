@@ -1,0 +1,19 @@
+{
+  "extends": "../../tsconfig.json",
+  "compilerOptions": {
+    "noEmit": false,
+    "declaration": true,
+    "emitDeclarationOnly": true,
+    "rewriteRelativeImportExtensions": true,
+    "rootDir": "..",
+    "outDir": "dist"
+  },
+  "include": [
+    "../protocol/src/message.ts",
+    "src/client.ts",
+    "src/api.ts",
+    "src/paths.ts",
+    "src/reconnect.ts",
+    "src/render.ts"
+  ]
+}

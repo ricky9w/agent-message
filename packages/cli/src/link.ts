@@ -7,17 +7,13 @@ import {
   signRequest,
 } from "@agent-message/protocol";
 import { log } from "./log.ts";
+import { reconnectDelay, STABLE_MS } from "./reconnect.ts";
+
+export { reconnectDelay, STABLE_MS };
 
 const PING_INTERVAL_MS = 30_000;
 /** A connection that has been silent this long is assumed dead. */
 const SILENCE_LIMIT_MS = 75_000;
-/** A connection must last this long before the next failure counts as a first failure again. */
-const STABLE_MS = 30_000;
-const MAX_DELAY_MS = 60_000;
-
-/** Delay before reconnect attempt number `attempt` (0-based): 1s doubling to a minute, ±20%. */
-export const reconnectDelay = (attempt: number, random: number = Math.random()): number =>
-  Math.min(MAX_DELAY_MS, 1000 * 2 ** Math.min(attempt, 10)) * (0.8 + 0.4 * random);
 
 export type LinkHandlers = {
   /** Runs before each connection attempt. Throwing {@link Stop} ends the link; any other error means retry later. */

@@ -125,6 +125,30 @@ export class Store {
     return rows.sort((a, b) => a.seq - b.seq).map((row) => JSON.parse(row.message) as Message);
   }
 
+  /** Returns the agent's undelivered messages in arrival order without marking them delivered. */
+  peekMessages(recipient: string): Message[] {
+    return this.db
+      .query<{ message: string }, [string]>(
+        "SELECT message FROM messages WHERE recipient = ? AND delivered_at IS NULL ORDER BY seq",
+      )
+      .all(recipient)
+      .map((row) => JSON.parse(row.message) as Message);
+  }
+
+  /** Marks the named messages delivered for `recipient`. Returns how many changed state. */
+  ackMessages(recipient: string, ids: readonly string[], now: number): number {
+    if (!ids.length) return 0;
+    const stmt = this.db.query<unknown, [number, string, string]>(
+      "UPDATE messages SET delivered_at = ? WHERE recipient = ? AND id = ? AND delivered_at IS NULL",
+    );
+    const run = this.db.transaction((list: readonly string[]) => {
+      let count = 0;
+      for (const id of list) count += stmt.run(now, recipient, id).changes;
+      return count;
+    });
+    return run(ids);
+  }
+
   pendingCount(recipient: string): number {
     return this.db
       .query<{ n: number }, [string]>("SELECT count(*) AS n FROM messages WHERE recipient = ? AND delivered_at IS NULL")

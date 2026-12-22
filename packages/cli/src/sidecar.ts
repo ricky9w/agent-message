@@ -4,7 +4,7 @@ import { basename, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { Message } from "@agent-message/protocol";
 import { attach, rpc } from "./client.ts";
-import { reconnectDelay } from "./link.ts";
+import { reconnectDelay, STABLE_MS } from "./reconnect.ts";
 import { renderWake } from "./render.ts";
 
 const BRIDGE_HARNESS = "antigravity-bridge";
@@ -14,7 +14,6 @@ const DEFAULT_MODEL = "gemini-4-neon-high";
 const DEFAULT_SYNC_MS = 3_000;
 const DEFAULT_MAX_IDLE_MS = 7 * 24 * 60 * 60 * 1000;
 const WAKE_COOLDOWN_MS = 10_000;
-const STABLE_MS = 30_000;
 const MAX_TITLE_CHARS = 60;
 const MAX_LIST_PAGES = 5;
 

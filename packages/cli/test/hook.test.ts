@@ -136,3 +136,55 @@ test("antigravity hooks ignore subagent conversations", async () => {
   expect(result).toEqual({});
   expect(calls).toHaveLength(0);
 });
+
+test("inner harness hooks no-op when a different outer AGENT_MESSAGE_HARNESS is active", async () => {
+  const { fn, calls } = stub((op) =>
+    op === "register" ? { address: "app-1234@mac", messages: [] } : { messages: [sample] },
+  );
+  const outerEnv = { AGENT_MESSAGE_HARNESS: "host-app" };
+
+  expect(
+    await handleHook(
+      "claude",
+      { hook_event_name: "SessionStart", session_id: "1234", cwd: "/work/app" },
+      fn,
+      () => [42],
+      outerEnv,
+    ),
+  ).toBeUndefined();
+  expect(
+    await handleHook(
+      "codex",
+      { hook_event_name: "Stop", session_id: "1234", cwd: "/work/app" },
+      fn,
+      () => [42],
+      outerEnv,
+    ),
+  ).toBeUndefined();
+  expect(
+    await handleHook(
+      "antigravity",
+      { hookEventName: "SessionStart", conversationId: "abcd", cwd: "/work/repo" },
+      fn,
+      () => [42],
+      outerEnv,
+    ),
+  ).toEqual({});
+  expect(calls).toHaveLength(0);
+
+  // Matching AGENT_MESSAGE_HARNESS runs normally.
+  const matching = await handleHook(
+    "claude",
+    { hook_event_name: "SessionStart", session_id: "1234", cwd: "/work/app" },
+    fn,
+    () => [42],
+    { AGENT_MESSAGE_HARNESS: "claude" },
+  );
+  expect(matching).toEqual({
+    hookSpecificOutput: {
+      hookEventName: "SessionStart",
+      additionalContext: expect.stringContaining("app-1234@mac"),
+    },
+  });
+  expect(calls.map((c) => c.op)).toEqual(["register"]);
+});

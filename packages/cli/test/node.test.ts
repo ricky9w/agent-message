@@ -176,3 +176,82 @@ test("peers lists open and attached sessions only", () => {
   expect(node.peers().peers.map((peer) => peer.name)).toEqual(["live"]);
   live.detach();
 });
+
+test("peek reads without marking delivered or suppressing wake; ack confirms named ids", async () => {
+  const bob = attach("s1", 10, "bob");
+  const self = { harness: "claude", session: "s1" };
+  const first = await node.send({ as: "alice" }, "bob", "one");
+  const second = await node.send({ as: "alice" }, "bob", "two");
+  expect(bob.wakes()).toBe(2);
+
+  // Repeated peek returns both messages in order and never sets busyUntil.
+  expect(node.peek(self).map((m) => m.body)).toEqual(["one", "two"]);
+  expect(node.peek(self).map((m) => m.body)).toEqual(["one", "two"]);
+
+  // A third message still wakes bob because peek did not mark bob busy.
+  const third = await node.send({ as: "alice" }, "bob", "three");
+  expect(bob.wakes()).toBe(3);
+
+  // Another agent cannot ack bob's messages.
+  expect(node.ack({ as: "alice" }, [first.id])).toBe(0);
+
+  // Partial ack marks only the confirmed ids; repeating an ack is a no-op.
+  expect(node.ack(self, [first.id])).toBe(1);
+  expect(node.ack(self, [first.id, "missing-id"])).toBe(0);
+  expect(node.peek(self).map((m) => m.body)).toEqual(["two", "three"]);
+
+  expect(node.ack(self, [second.id, third.id])).toBe(2);
+  expect(node.peek(self)).toEqual([]);
+  expect(node.take(self)).toEqual([]);
+});
+
+test("managed callers resolve only registered open sessions and cannot spoof --as", async () => {
+  const main = { harness: "host-app", session: "main-1", managed: true };
+  const thread = { harness: "host-app", session: "thread-9", managed: true };
+
+  // Attach only the primary session.
+  const { detach } = node.attach(
+    { harness: "host-app", session: "main-1", cwd: "/work", name: "host-app" },
+    { pid: 0, send: () => {}, close: () => {} },
+  );
+
+  // Main session resolves cleanly, including with --as naming itself.
+  expect(node.whoami(main)).toEqual({ address: "host-app@mac" });
+  expect(node.whoami({ ...main, as: "host-app" })).toEqual({ address: "host-app@mac" });
+
+  // Main session cannot act under a different --as name.
+  expect(() => node.whoami({ ...main, as: "someone-else" })).toThrow('cannot act as "someone-else"');
+
+  // Unregistered managed sessions are refused across every caller RPC without registering.
+  const refused = "Ask the session that started it, or the user, to pass the message on.";
+  for (const call of [
+    () => node.whoami(thread),
+    () => node.whoami({ ...thread, as: "host-app" }),
+    () => node.take(thread),
+    () => node.peek(thread),
+    () => node.ack(thread, ["m1"]),
+  ]) {
+    expect(call).toThrow(refused);
+  }
+  await expect(node.send(thread, "host-app", "hi")).rejects.toThrow(refused);
+  await expect(node.send({ ...thread, as: "host-app" }, "host-app", "hi")).rejects.toThrow(refused);
+  expect(node.peers().peers.map((peer) => peer.name)).toEqual(["host-app"]);
+
+  // Once detached and ended, even the previously registered managed session is refused.
+  detach();
+  node.end("host-app", "main-1");
+  expect(() => node.whoami(main)).toThrow(refused);
+});
+
+test("an attachment is never migrated across different harnesses or pid 0", async () => {
+  const events: AttachEvent[] = [];
+  node.attach(
+    { harness: "host-app", session: "main-1", cwd: "/work", name: "host-app" },
+    { pid: 4242, send: (event) => void events.push(event), close: () => {} },
+  );
+  // An inner Claude session whose ancestor chain includes the host PID does not hijack host-app's attachment.
+  const inner = node.register(claude("inner-1", { ancestors: [4242, 1] }));
+  expect(inner.name).not.toBe("host-app");
+  await node.send({ as: "alice" }, "host-app", "still attached");
+  expect(events.at(-1)).toEqual({ type: "wake", pending: 1 });
+});
