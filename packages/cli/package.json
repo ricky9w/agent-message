@@ -20,6 +20,13 @@
   "bin": {
     "agent-message": "dist/agent-message.js"
   },
+  "exports": {
+    "./client": {
+      "types": "./dist/cli/src/client.d.ts",
+      "default": "./dist/client.js"
+    },
+    "./package.json": "./package.json"
+  },
   "files": [
     "dist"
   ],
@@ -30,7 +37,7 @@
     "access": "public"
   },
   "scripts": {
-    "build": "bun build src/main.ts --target bun --outfile dist/agent-message.js",
+    "build": "bun scripts/build.ts",
     "prepack": "bun run build && cp ../../README.md ../../LICENSE ."
   },
   "devDependencies": {

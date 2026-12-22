@@ -63,9 +63,21 @@ const print = (data: unknown, text: string) => console.log(flags.json ? JSON.str
  * Codex and Antigravity are checked before Claude Code because either may be launched from it.
  */
 function caller(): Caller {
-  const { AGENT_MESSAGE_AS, CODEX_THREAD_ID, ANTIGRAVITY_CONVERSATION_ID, CLAUDE_CODE_SESSION_ID } = process.env;
+  const {
+    AGENT_MESSAGE_AS,
+    AGENT_MESSAGE_HARNESS,
+    AGENT_MESSAGE_SESSION,
+    CODEX_THREAD_ID,
+    ANTIGRAVITY_CONVERSATION_ID,
+    CLAUDE_CODE_SESSION_ID,
+  } = process.env;
+  const as = flags.as ?? AGENT_MESSAGE_AS;
   const cwd = process.cwd();
-  if (flags.as ?? AGENT_MESSAGE_AS) return { as: flags.as ?? AGENT_MESSAGE_AS, cwd };
+  const base = { ...(as ? { as } : {}), cwd };
+  if (AGENT_MESSAGE_HARNESS && AGENT_MESSAGE_SESSION) {
+    return { ...base, harness: AGENT_MESSAGE_HARNESS, session: AGENT_MESSAGE_SESSION, managed: true };
+  }
+  if (as) return base;
   if (CODEX_THREAD_ID) return { harness: "codex", session: CODEX_THREAD_ID, cwd };
   if (ANTIGRAVITY_CONVERSATION_ID) return { harness: "antigravity", session: ANTIGRAVITY_CONVERSATION_ID, cwd };
   if (CLAUDE_CODE_SESSION_ID) return { harness: "claude", session: CLAUDE_CODE_SESSION_ID, cwd };

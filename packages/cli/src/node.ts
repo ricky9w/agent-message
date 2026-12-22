@@ -65,7 +65,10 @@ export class Node {
   register({ harness, session, cwd, name, ancestors }: Session & { ancestors?: number[] }): Agent {
     let agent = this.store.agentBySession(harness, session);
     // A hook running under a harness process that already has a channel: the process moved to this session.
-    const channel = [...this.attachments].find(([, attachment]) => ancestors?.includes(attachment.pid));
+    const channel = [...this.attachments].find(
+      ([existing, attachment]) =>
+        attachment.pid > 0 && ancestors?.includes(attachment.pid) && this.store.agent(existing)?.harness === harness,
+    );
     if (channel && channel[0] !== agent?.name) {
       const [previous, attachment] = channel;
       this.attachments.delete(previous);
@@ -175,6 +178,16 @@ export class Node {
     return messages;
   }
 
+  /** Lists the caller's waiting messages in arrival order without marking them delivered. */
+  peek(caller: Caller): Message[] {
+    return this.store.peekMessages(this.resolve(caller).name);
+  }
+
+  /** Marks the named messages delivered once the caller's harness has persisted them. */
+  ack(caller: Caller, ids: readonly string[]): number {
+    return this.store.ackMessages(this.resolve(caller).name, ids, this.now());
+  }
+
   peers(): Api["peers"]["result"] {
     const local = this.agentInfos().map(
       (info): Peer => ({ ...info, address: formatAddress(info.name, this.device), device: this.device }),
@@ -221,6 +234,23 @@ export class Node {
   }
 
   private resolve(caller: Caller): Agent {
+    if (caller.managed) {
+      const agent =
+        caller.harness && caller.session ? this.store.agentBySession(caller.harness, caller.session) : undefined;
+      if (!agent?.open) {
+        throw new ApiError(
+          "unregistered_session",
+          "This session has no agent-message address, so it cannot send or receive messages. Ask the session that started it, or the user, to pass the message on.",
+        );
+      }
+      if (caller.as && caller.as !== agent.name) {
+        throw new ApiError(
+          "identity_locked",
+          `This session is registered as "${agent.name}" and cannot act as "${caller.as}".`,
+        );
+      }
+      return agent;
+    }
     if (caller.as) {
       if (!isName(caller.as)) throw new ApiError("invalid_name", `Invalid agent name: ${caller.as}`);
       return (

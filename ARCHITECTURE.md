@@ -51,7 +51,9 @@ restart, and writing it would turn every connection change into disk activity.
 
 **Delivery.** A message is delivered when the receiving session asks for its mail, and only then is
 it marked delivered. Sessions ask through their hooks at natural points of a turn. A push to a
-harness is never treated as delivery, because a harness may drop it without saying so.
+harness is never treated as delivery, because a harness may drop it without saying so. Adapters that
+write incoming messages to a session's transcript asynchronously can `peek` waiting messages and
+`ack` each id once the transcript holds it, so undelivered messages survive restarts until committed.
 
 **Waking.** A session that is idle does not ask. If an adapter holds a connection to the node for
 that session (an _attachment_), the node sends it a wake event, and the adapter prompts the session,
@@ -78,7 +80,7 @@ capability. It attaches to the node and turns wake events into channel notificat
 message content and offers no tools.
 
 **Identity.** Harnesses export their session id to the commands an agent runs
-(`CLAUDE_CODE_SESSION_ID`, `CODEX_THREAD_ID`, `ANTIGRAVITY_CONVERSATION_ID`), which is how the CLI knows who is sending. The channel
+(`CLAUDE_CODE_SESSION_ID`, `CODEX_THREAD_ID`, `ANTIGRAVITY_CONVERSATION_ID`), which is how the CLI knows who is sending. An outer multi-session harness exports `AGENT_MESSAGE_HARNESS` and `AGENT_MESSAGE_SESSION`, which take precedence over inner harness variables, suppress inner hooks and channel servers, and refuse sessions the outer adapter has not registered. In-process harness adapters talk to `node.sock` through `@ricky9w/agent-message/client`. The channel
 server keeps the session id it was started with while the harness process may move on to another
 session (`/clear`, resume); the node notices when a session-start hook runs under a process that
 already has a channel and moves the channel to the new session.

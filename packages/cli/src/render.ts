@@ -1,4 +1,4 @@
-import type { Message } from "@agent-message/protocol";
+import type { Message } from "./api.ts";
 
 /** One message as it is shown to a model or a person. */
 export function renderMessage({ id, from, sentAt, replyTo, body }: Message): string {

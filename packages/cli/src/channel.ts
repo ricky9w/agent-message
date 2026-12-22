@@ -1,11 +1,10 @@
 import { attach } from "./client.ts";
-import { reconnectDelay } from "./link.ts";
+import { reconnectDelay, STABLE_MS } from "./reconnect.ts";
 import { CHANNEL_INSTRUCTIONS, renderWake } from "./render.ts";
 import { version } from "./version.ts";
 
 /** MCP revisions this server can speak. It only ever sends notifications, which all of them share. */
 const PROTOCOL_VERSIONS = ["2025-06-18", "2025-03-26", "2024-11-05"];
-const STABLE_MS = 30_000;
 
 type JsonRpc = { jsonrpc: "2.0"; id?: number | string; method?: string; params?: Record<string, unknown> };
 
@@ -72,7 +71,9 @@ export async function channel(): Promise<void> {
         },
       });
     } else if (method === "notifications/initialized") {
-      if (session && !attached && channelEnabled()) void stayAttached(session, abort.signal);
+      const outer = process.env.AGENT_MESSAGE_HARNESS;
+      if (session && !attached && (!outer || outer === "claude") && channelEnabled())
+        void stayAttached(session, abort.signal);
       attached = true;
     } else if (method === "ping") {
       write({ id, result: {} });

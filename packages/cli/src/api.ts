@@ -1,7 +1,12 @@
-import type { AgentInfo, Message } from "@agent-message/protocol";
+import type { AgentInfo, Message } from "../../protocol/src/message.ts";
 
-/** Who is making a request: a named agent, or the harness session the command runs in. */
-export type Caller = { as?: string; harness?: string; session?: string; cwd?: string };
+export type { AgentInfo, Message };
+
+/**
+ * Who is making a request: a named agent, or the harness session the command runs in.
+ * A `managed` session is registered only by its harness adapter and never on the spot.
+ */
+export type Caller = { as?: string; harness?: string; session?: string; managed?: boolean; cwd?: string };
 
 export type Session = { harness: string; session: string; cwd: string; name?: string };
 
@@ -44,6 +49,10 @@ export type Api = {
    * where the session's turn stands: `active` while it is working, `ending` when it is about to go idle.
    */
   take: { params: { caller: Caller; turn?: "active" | "ending" }; result: { messages: Message[] } };
+  /** Lists the caller's undelivered messages in arrival order without marking them delivered. */
+  peek: { params: { caller: Caller }; result: { messages: Message[] } };
+  /** Marks the named messages delivered once the caller's harness has persisted them. */
+  ack: { params: { caller: Caller; ids: string[] }; result: { acked: number } };
   peers: { params: Record<string, never>; result: { device: string; peers: Peer[] } };
   /** Active local sessions for one harness, including their harness session ids (for harness-wide bridges). */
   sessions: {

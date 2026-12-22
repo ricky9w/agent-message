@@ -48,7 +48,12 @@ function ancestors(): number[] {
 }
 
 /** Handles one Antigravity native hook payload and returns the JSON object to print (or `{}` for no-op). */
-async function handleAntigravity(input: AntigravityHookInput, call: RpcFn, pids: () => number[]): Promise<unknown> {
+async function handleAntigravity(
+  input: AntigravityHookInput,
+  call: RpcFn,
+  pids: () => number[],
+  env: NodeJS.ProcessEnv,
+): Promise<unknown> {
   if (input.rootConversationId && input.rootConversationId !== input.conversationId) return {};
   const event = input.hookEventName;
   const cwd = input.cwd || input.workspacePaths?.[0] || "";
@@ -58,7 +63,7 @@ async function handleAntigravity(input: AntigravityHookInput, call: RpcFn, pids:
     try {
       const { address, messages } = await call("register", {
         ...session,
-        name: process.env.AGENT_MESSAGE_NAME,
+        name: env.AGENT_MESSAGE_NAME,
         ancestors: pids(),
       });
       return systemMessage([renderIntro(address), ...(messages.length ? [renderInbox(messages)] : [])].join("\n\n"));
@@ -90,14 +95,18 @@ async function handleAntigravity(input: AntigravityHookInput, call: RpcFn, pids:
   return {};
 }
 
-/** Pure dispatcher for a decoded hook payload, with `call` and `pids` injectable for tests. */
+/** Pure dispatcher for a decoded hook payload, with `call`, `pids`, and `env` injectable for tests. */
 export async function handleHook(
   harness: string,
   raw: unknown,
   call: RpcFn = rpc,
   pids: () => number[] = ancestors,
+  env: NodeJS.ProcessEnv = process.env,
 ): Promise<unknown> {
-  if (harness === "antigravity") return handleAntigravity(raw as AntigravityHookInput, call, pids);
+  const outer = env.AGENT_MESSAGE_HARNESS;
+  if (outer && outer !== harness) return harness === "antigravity" ? {} : undefined;
+
+  if (harness === "antigravity") return handleAntigravity(raw as AntigravityHookInput, call, pids, env);
 
   const input = raw as HookInput;
   const event = input.hook_event_name;
@@ -107,7 +116,7 @@ export async function handleHook(
     try {
       const { address, messages } = await call("register", {
         ...session,
-        name: process.env.AGENT_MESSAGE_NAME,
+        name: env.AGENT_MESSAGE_NAME,
         ancestors: pids(),
       });
       return context(event, [renderIntro(address), ...(messages.length ? [renderInbox(messages)] : [])].join("\n\n"));

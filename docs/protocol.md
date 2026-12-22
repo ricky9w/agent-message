@@ -45,13 +45,19 @@ for a fault in the node. The operations and their types are the `Api` type in `a
 | `whoami`    | The caller's address.                                                                |
 | `send`      | Send a message. The result says whether the recipient is `live`, `idle` or `remote`. |
 | `take`      | Return the caller's waiting messages and mark them delivered.                        |
+| `peek`      | Return the caller's waiting messages without marking them delivered.                 |
+| `ack`       | Mark named messages delivered once the caller's harness has persisted them.          |
 | `peers`     | Reachable agents on this device and, if networked, on the others.                    |
 | `sessions`  | Active local sessions for one `harness`, including their harness session ids.        |
 | `stop`      | Shut the node down.                                                                  |
 | `network.*` | Found, join, inspect and leave a network; approve and revoke devices.                |
 
 A **caller** is `{ as: name }`, or `{ harness, session }` for a harness session. A caller that is not
-yet known is registered on the spot.
+yet known is registered on the spot, unless `managed: true` is set (which the CLI sets when
+`AGENT_MESSAGE_HARNESS` and `AGENT_MESSAGE_SESSION` are in the environment). A managed session is
+registered only by its harness adapter (`register` or `POST /attach`); an unregistered or ended
+managed session is refused instead of registered, and may carry `as` only when `as` names that
+session's own agent.
 
 `take` may carry `turn`: `"active"` from a hook that runs while the session is working, `"ending"`
 from one that runs as it is about to stop. The node uses it to decide whether the session needs to
