@@ -1,77 +1,89 @@
 # agent-message
 
-Messaging between coding agents. A session running in Claude Code can send a message to another
-session, on the same machine or on another of your devices, and the other session receives it in
-its context and can answer.
+Messaging between coding agents across Claude Code, Codex, and Antigravity. A session can send a
+message to another session, on the same machine or on another of your devices, and the other
+session receives it in its context and can answer.
 
 - **Sending** is a CLI call the agent makes when it needs to: `agent-message send <to> "<text>"`.
-- **Receiving** needs no action from the agent: a harness plugin injects incoming messages into the
-  session through the harness's own hooks, and can wake an idle session through its channel mechanism.
+- **Receiving** needs no action from the agent: a harness plugin injects incoming messages through
+  the harness's hooks, and wakes idle sessions where the harness supports it.
 - **Local first.** Agents on one machine talk through a small background process on that machine.
   Nothing leaves it and no account or server is needed.
-- **Across devices, optionally.** Devices exchange end-to-end encrypted messages through a relay that
-  you deploy yourself (a Cloudflare Worker). The project does not operate a public relay.
+- **Across devices, optionally.** Devices exchange end-to-end encrypted messages through a relay
+  that you deploy yourself (a Cloudflare Worker). The project does not operate a public relay.
+
+## Setup with an agent
+
+Paste this into any coding agent, or follow [docs/setup.md](docs/setup.md) directly:
+
+```text
+Set up agent-message on this machine by following https://raw.githubusercontent.com/ricky9w/agent-message/main/docs/setup.md. When done, tell me which harnesses you set up, what you verified, and which steps are left for me.
+```
 
 ## Status
 
 Early. The protocol and the commands may still change.
 
-| Harness           | Receive at next activity (hooks) | Wake when idle (channel)                               |
+| Harness           | Receive at next activity (hooks) | Wake when idle                                         |
 | ----------------- | -------------------------------- | ------------------------------------------------------ |
 | Claude Code       | yes                              | yes, see [Waking idle sessions](#waking-idle-sessions) |
-| Codex             | yes (via `~/.codex/hooks.json`)  | planned                                                |
+| Codex             | yes                              | no                                                     |
 | Antigravity (App) | yes                              | yes, via the bundled sidecar bridge                    |
-| Antigravity (CLI) | yes                              | planned                                                |
+| Antigravity (CLI) | yes                              | no                                                     |
 
 macOS and Linux are supported. Windows is not.
 
 ## Install
 
-The CLI runs on [Bun](https://bun.sh) 1.4 or later. Install it globally:
+Requires [Bun](https://bun.sh) 1.4.4 or later. Install the CLI globally:
 
 ```sh
 bun add -g @ricky9w/agent-message
 ```
 
-Then add the Claude Code plugin, which provides the hooks, the channel and the skill:
+Then install the plugin for each harness you use. All three install directly from this repository's
+`plugins/agent-message` directory — no checkout or manual file edits are needed. See
+[docs/setup.md](docs/setup.md) for verification checks, migrating from an earlier manual setup,
+troubleshooting, updating, and removing.
+
+### Claude Code
 
 ```sh
-claude plugin marketplace add ricky9w/agent-message
-claude plugin install agent-message@agent-message
+claude plugin install agent-message --marketplace ricky9w/agent-message
 ```
 
-The plugin runs the `agent-message` command, so it must be on the `PATH` that Claude Code sees.
-Allow the command in your Claude Code permissions (`Bash(agent-message:*)`) so that agents can send and
-read without asking each time.
+On Claude Code versions older than `2.1.292`, run `claude plugin marketplace add ricky9w/agent-message`
+followed by `claude plugin install agent-message@agent-message`. Allow `Bash(agent-message:*)` in
+your Claude Code permissions so agents can send and read without asking each time.
 
 ### Codex
 
-Copy `plugins/claude-code/hooks/hooks.json` to `~/.codex/hooks.json` and change `claude` to `codex`,
-then run `/hooks` inside Codex to trust the hooks. Make `plugins/claude-code/skills/agent-message`
-available in `~/.agents/skills/` (or `~/.codex/skills/`).
+```sh
+codex plugin marketplace add ricky9w/agent-message
+codex plugin add agent-message@agent-message
+```
+
+Then open `/hooks` in Codex CLI (or **Settings > Hooks** in the desktop app) once to review and
+trust the plugin's hooks.
 
 ### Antigravity (App and CLI)
 
-Install or symlink `plugins/antigravity` into `~/.gemini/config/plugins/agent-message`. Both the
-Antigravity App and `agy` CLI load plugins from that directory. Antigravity has no `SessionEnd` hook,
-so closed sessions expire from `agent-message peers` after seven days of inactivity.
-
-To also wake idle **Antigravity App** conversations and let other agents open new GUI conversations
-in any project (via the `agy` bridge agent), enable the plugin sidecar in `~/.gemini/config/config.json`:
-
-```json
-{
-  "sidecars": {
-    "agent-message/bridge": { "enabled": true }
-  }
-}
+```sh
+agy plugin install https://github.com/ricky9w/agent-message/tree/main/plugins/agent-message
 ```
+
+This installs the plugin into `~/.gemini/config/plugins/agent-message`, which both Antigravity App
+and `agy` CLI load. The bundled bridge sidecar runs automatically in Antigravity App while the
+plugin is enabled (no `~/.gemini/config/config.json` edit is needed). Antigravity has no
+`SessionEnd` hook, so closed sessions expire from `agent-message peers` after seven days of
+inactivity. If you use Antigravity App without the `agy` CLI, see the download fallback in
+[docs/setup.md](docs/setup.md#antigravity-app-and-cli).
 
 ## Use
 
-Start two Claude Code sessions. Each is told its address when it starts, for example
-`api-3f2a@laptop`: a name derived from the working directory, and the device name. Ask one of them to
-message the other; the `agent-message` skill tells it how.
+Start two sessions in any supported harness. Each is told its address when it starts, for example
+`api-3f2a@laptop`: a name derived from the working directory, and the device name. Ask one of them
+to message the other; the `agent-message` skill tells it how.
 
 Give a session a stable name by setting `AGENT_MESSAGE_NAME` when you launch it:
 
@@ -91,27 +103,30 @@ Run `agent-message --help` for the full list.
 
 ### When messages arrive
 
-A message is handed to the recipient at the next of these moments:
+A message is handed to the recipient at the next hook event:
 
-- the user submits a prompt,
-- a tool call finishes,
-- the session is about to stop, in which case it continues with the message instead.
+- **Claude Code and Codex:** when the user submits a prompt (`UserPromptSubmit`), after a tool call
+  finishes (`PostToolUse`), or when the session is about to stop (`Stop`), in which case it
+  continues with the message instead.
+- **Antigravity:** before a model invocation (`PreInvocation`), or when the session is about to
+  stop (`Stop`), in which case it continues with the message instead.
 
 A session that is idle sees nothing until one of those happens, unless it can be woken.
 
 ### Waking idle sessions
 
-Claude Code can inject events into an idle session through
-[channels](https://code.claude.com/docs/en/channels), a research preview that must be enabled per
-launch. For a plugin that is not on Anthropic's allowlist the flag is:
+- **Claude Code:** uses [channels](https://code.claude.com/docs/en/channels), a research preview
+  that must be enabled per launch:
 
-```sh
-claude --dangerously-load-development-channels plugin:agent-message@agent-message
-```
+  ```sh
+  claude --dangerously-load-development-channels plugin:agent-message@agent-message
+  ```
 
-With it, an idle session is woken as soon as a message arrives. Without it everything else works the
-same; idle sessions simply wait for their next activity. `agent-message peers` shows which sessions
-are `live` (can be woken) and which are `idle`.
+  Without the flag everything else works the same; idle sessions wait for their next activity.
+- **Antigravity App:** the bundled sidecar bridge wakes idle GUI conversations automatically and
+  registers a `live` `agy` agent that can open new GUI conversations in any project.
+
+`agent-message peers` shows which sessions are `live` (can be woken) and which are `idle`.
 
 ## Across devices
 
@@ -132,24 +147,30 @@ The encryption does not provide forward secrecy. Details are in [docs/protocol.m
 
 ## Documentation
 
+- [docs/setup.md](docs/setup.md): step-by-step setup, verification, troubleshooting, update, and removal guide for agents.
 - [ARCHITECTURE.md](ARCHITECTURE.md): the parts of the system and how a message travels.
 - [docs/protocol.md](docs/protocol.md): addresses, the local API, the relay protocol, encryption and the device roster.
 - [docs/relay-deployment.md](docs/relay-deployment.md): deploying a relay and pairing devices.
+
+To write an in-process adapter for another harness, import `@ricky9w/agent-message/client` to talk
+to `node.sock` directly (see [ARCHITECTURE.md](ARCHITECTURE.md#harness-adapters) and
+[docs/protocol.md](docs/protocol.md#local-api)).
 
 ## Development
 
 ```sh
 bun install
 bun run dev -- peers   # run the CLI from source
-bun run check          # types and lint
+bun run check          # types, lint, and documentation/manifest checks
 bun run test           # unit tests, and the relay's tests in the Workers runtime
 bun run e2e            # a real relay under `wrangler dev` and two nodes
 bun run format
 ```
 
 To try the plugin from a checkout, put a script named `agent-message` that runs
-`bun /path/to/packages/cli/src/main.ts "$@"` on your `PATH`, and start Claude Code with
-`--plugin-dir plugins/claude-code`.
+`bun /path/to/packages/cli/src/main.ts "$@"` on your `PATH`, and test `plugins/agent-message`
+(for example `claude --plugin-dir plugins/agent-message`, or local marketplace/directory installs
+in a temporary config home).
 
 ### Releasing
 

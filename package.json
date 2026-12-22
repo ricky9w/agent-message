@@ -6,7 +6,7 @@
     "packages/*"
   ],
   "scripts": {
-    "check": "tsc --noEmit && bun run --cwd packages/relay check && biome check .",
+    "check": "tsc --noEmit && bun run --cwd packages/relay check && biome check . && bun scripts/check-docs.ts",
     "format": "biome check --write .",
     "test": "bun test packages && bun run --cwd packages/relay test",
     "e2e": "bun test e2e",

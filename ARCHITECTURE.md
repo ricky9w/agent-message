@@ -6,9 +6,9 @@ agent sessions to the node, and an optional **relay** that connects nodes on dif
 ```
  device "laptop"                                     device "mini"
 ┌───────────────────────────────────────┐           ┌──────────────────────────┐
-│ Claude Code session                   │           │        session           │
+│ agent session                         │           │        session           │
 │   │ agent runs CLI      ▲ hooks,      │           │           ▲              │
-│   ▼                     │ channel     │           │           │              │
+│   ▼                     │ wake bridge │           │           │              │
 │ ┌─────────────────────────────────┐   │           │   ┌───────────────┐      │
 │ │ node  (Unix socket, SQLite)     │◀──┼──┐     ┌──┼──▶│     node      │      │
 │ └─────────────────────────────────┘   │  │     │  │   └───────────────┘      │
@@ -24,21 +24,20 @@ on another device is the node's concern, so sending and receiving look the same 
 
 ## Repository layout
 
-| Path                  | Contents                                                                                                                                                                   |
-| --------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `packages/protocol`   | Types and cryptography shared by the node and the relay: addresses, messages, device keys, the roster, envelopes, request signing. Runs in Bun and in the Workers runtime. |
-| `packages/cli`        | The `agent-message` program: the CLI, the node, and the harness adapters.                                                                                                  |
-| `packages/relay`      | The relay: a Cloudflare Worker with one SQLite-backed Durable Object.                                                                                                      |
-| `plugins/claude-code` | The Claude Code plugin: hook configuration, the channel server entry, and the skill.                                                                                       |
-| `plugins/antigravity` | The Antigravity (App and CLI) plugin: native hook configuration, the App sidecar bridge, and the skill.                                                                    |
-| `e2e`                 | End-to-end test with a real relay and two nodes.                                                                                                                           |
+| Path                    | Contents                                                                                                                                                                    |
+| ----------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `packages/protocol`     | Types and cryptography shared by the node and the relay: addresses, messages, device keys, the roster, envelopes, request signing. Runs in Bun and in the Workers runtime.  |
+| `packages/cli`          | The `agent-message` program: the CLI, the node, and the harness adapters.                                                                                                   |
+| `packages/relay`        | The relay: a Cloudflare Worker with one SQLite-backed Durable Object.                                                                                                       |
+| `plugins/agent-message` | The multi-harness plugin for Claude Code, Codex, and Antigravity: manifests, hooks, the Claude Code channel entry, the Antigravity App sidecar entry, and the shared skill. |
+| `e2e`                   | End-to-end test with a real relay and two nodes.                                                                                                                            |
 
 ## The node
 
-One background process per device and user (`packages/cli/src/server.ts`, `node.ts`). It starts on
-demand the first time anything needs it and listens on a Unix socket in its home directory
-(`$AGENT_MESSAGE_HOME`, by default `~/.local/state/agent-message`). It holds its SQLite database
-with an exclusive lock, so a second node on the same home exits immediately.
+One background process per device and user (`packages/cli/src/server.ts`, `packages/cli/src/node.ts`).
+It starts on demand the first time anything needs it and listens on a Unix socket in its home
+directory (`$AGENT_MESSAGE_HOME`, by default `~/.local/state/agent-message`). It holds its SQLite
+database with an exclusive lock, so a second node on the same home exits immediately.
 
 **Agents.** An agent is a harness session, identified by harness name and session id, with a name
 that is unique on the device. The name is chosen once, from `AGENT_MESSAGE_NAME` or from the working
@@ -66,31 +65,46 @@ superseded and must not attach again.
 
 ## Harness adapters
 
-An adapter is the part that knows one harness. Both mechanisms below live in `packages/cli` and are
-wired to Claude Code by `plugins/claude-code`.
+An adapter is the part that knows one harness. All three adapter entry points below live in
+`packages/cli` and are wired to Claude Code, Codex, and Antigravity by `plugins/agent-message`.
 
-**Hooks** (`hook.ts`). The harness runs `agent-message hook <harness>` at session start, on each user
-prompt, after each tool call, when the session is about to stop, and at session end. Session start
-registers the session and tells the agent its address. The others collect waiting mail and return it
-as additional context; at stop, mail makes the session continue instead. Hooks inside subagents are
-ignored, since a subagent's context is not the session's.
+**Hooks** (`packages/cli/src/hook.ts`). Each harness invokes `agent-message hook <harness>`:
 
-**Channel** (`channel.ts`). A minimal MCP server over stdio that declares Claude Code's channel
-capability. It attaches to the node and turns wake events into channel notifications. It carries no
-message content and offers no tools.
+- **Claude Code and Codex** run hooks at `SessionStart`, `UserPromptSubmit`, `PostToolUse`, `Stop`,
+  and `SessionEnd`. `SessionStart` registers the session and injects its address; the others collect
+  waiting mail and return it as `additionalContext`, and at `Stop` waiting mail blocks stopping so
+  the session continues with the messages. Hooks inside subagents (`agent_id` present) are ignored.
+- **Antigravity (App and CLI)** runs native protojson hooks at `SessionStart`, `PreInvocation`, and
+  `Stop` (there is no `SessionEnd`, so closed sessions expire after seven days of inactivity).
+  Subagents (`rootConversationId !== conversationId`) are ignored.
+
+**Channel** (`packages/cli/src/channel.ts`). A minimal MCP server over stdio that declares Claude
+Code's channel capability. It attaches to the node and turns wake events into channel notifications.
+It carries no message content and offers no tools.
+
+**Sidecar** (`packages/cli/src/sidecar.ts`). A background process (`agent-message sidecar`) run by
+the Antigravity App from `plugins/agent-message/sidecars/bridge/sidecar.json`. It watches active
+Antigravity sessions via `sessions`, keeps an attachment open for each eligible conversation to wake
+it when idle, and registers an `agy` bridge agent that starts new top-level GUI conversations on
+demand.
 
 **Identity.** Harnesses export their session id to the commands an agent runs
-(`CLAUDE_CODE_SESSION_ID`, `CODEX_THREAD_ID`, `ANTIGRAVITY_CONVERSATION_ID`), which is how the CLI knows who is sending. An outer multi-session harness exports `AGENT_MESSAGE_HARNESS` and `AGENT_MESSAGE_SESSION`, which take precedence over inner harness variables, suppress inner hooks and channel servers, and refuse sessions the outer adapter has not registered. In-process harness adapters talk to `node.sock` through `@ricky9w/agent-message/client`. The channel
-server keeps the session id it was started with while the harness process may move on to another
-session (`/clear`, resume); the node notices when a session-start hook runs under a process that
-already has a channel and moves the channel to the new session.
+(`CLAUDE_CODE_SESSION_ID`, `CODEX_THREAD_ID`, `ANTIGRAVITY_CONVERSATION_ID`), which is how the CLI
+knows who is sending. An outer multi-session harness exports `AGENT_MESSAGE_HARNESS` and
+`AGENT_MESSAGE_SESSION`, which take precedence over inner harness variables, suppress inner hooks
+and channel servers, and refuse sessions the outer adapter has not registered. In-process harness
+adapters talk to `node.sock` through `@ricky9w/agent-message/client`. Claude Code's channel server
+keeps the session id it was started with while the harness process may move on to another session
+(`/clear`, resume); the node notices when a session-start hook runs under a process that already has
+a channel and moves the channel to the new session.
 
 ## The network
 
-Optional (`network.ts`, `link.ts`). A _network_ is a set of devices that trust each other, recorded
-in a **roster**: an append-only log of signed entries, each adding or revoking a device. The first
-entry founds the network and its hash is the network id; every later entry is signed by a device
-that was a member at that point. Every device verifies the whole log itself.
+Optional (`packages/cli/src/network.ts`, `packages/cli/src/link.ts`). A _network_ is a set of
+devices that trust each other, recorded in a **roster**: an append-only log of signed entries, each
+adding or revoking a device. The first entry founds the network and its hash is the network id;
+every later entry is signed by a device that was a member at that point. Every device verifies the
+whole log itself.
 
 Each device has two key pairs, one for signing and one for encryption. A device's id is a hash of
 its public keys.
