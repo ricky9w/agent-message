@@ -3,21 +3,21 @@
     "SessionStart": [
       {
         "type": "command",
-        "command": "PATH=\"$HOME/.bun/bin:$PATH\" agent-message hook antigravity",
+        "command": "PATH=\"${PATH:+$PATH:}$HOME/.bun/bin\" agent-message hook antigravity",
         "timeout": 10
       }
     ],
     "PreInvocation": [
       {
         "type": "command",
-        "command": "PATH=\"$HOME/.bun/bin:$PATH\" agent-message hook antigravity",
+        "command": "PATH=\"${PATH:+$PATH:}$HOME/.bun/bin\" agent-message hook antigravity",
         "timeout": 10
       }
     ],
     "Stop": [
       {
         "type": "command",
-        "command": "PATH=\"$HOME/.bun/bin:$PATH\" agent-message hook antigravity",
+        "command": "PATH=\"${PATH:+$PATH:}$HOME/.bun/bin\" agent-message hook antigravity",
         "timeout": 10
       }
     ]

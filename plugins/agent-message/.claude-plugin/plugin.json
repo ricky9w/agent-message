@@ -1,0 +1,21 @@
+{
+  "name": "agent-message",
+  "version": "0.1.4",
+  "description": "Lets this session exchange messages with other coding agents, on this machine or across your devices.",
+  "author": { "name": "agent-message contributors" },
+  "keywords": ["agents", "messaging", "channel"],
+  "hooks": "./hooks/claude.json",
+  "mcpServers": {
+    "agent-message": {
+      "command": "/bin/sh",
+      "args": ["-c", "PATH=\"${PATH:+$PATH:}$HOME/.bun/bin\" exec agent-message channel"]
+    }
+  },
+  "channels": [
+    {
+      "server": "agent-message",
+      "displayName": "agent-message"
+    }
+  ],
+  "license": "MIT"
+}

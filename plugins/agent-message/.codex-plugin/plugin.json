@@ -2,12 +2,9 @@
   "name": "agent-message",
   "version": "0.1.4",
   "description": "Lets this session exchange messages with other coding agents, on this machine or across your devices.",
-  "keywords": ["agents", "messaging", "channel"],
-  "channels": [
-    {
-      "server": "agent-message",
-      "displayName": "agent-message"
-    }
-  ],
+  "author": { "name": "agent-message contributors" },
+  "keywords": ["agents", "messaging"],
+  "skills": "./skills/",
+  "hooks": "./hooks/codex.json",
   "license": "MIT"
 }
