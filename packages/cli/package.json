@@ -15,6 +15,8 @@
     "agents",
     "messaging",
     "claude-code",
+    "codex",
+    "antigravity",
     "cli"
   ],
   "bin": {

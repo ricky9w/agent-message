@@ -1,0 +1,12 @@
+{
+  "name": "agent-message",
+  "interface": { "displayName": "agent-message" },
+  "plugins": [
+    {
+      "name": "agent-message",
+      "source": { "source": "local", "path": "./plugins/agent-message" },
+      "policy": { "installation": "AVAILABLE", "authentication": "ON_INSTALL" },
+      "category": "Developer Tools"
+    }
+  ]
+}

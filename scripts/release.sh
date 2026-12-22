@@ -42,7 +42,11 @@ if git rev-parse --quiet --verify "refs/tags/$tag" >/dev/null; then
   fi
   commit="$(git rev-parse "$tag^{commit}")"
 else
-  for manifest in packages/cli/package.json plugins/claude-code/.claude-plugin/plugin.json plugins/antigravity/plugin.json; do
+  for manifest in \
+    packages/cli/package.json \
+    plugins/agent-message/.claude-plugin/plugin.json \
+    plugins/agent-message/.codex-plugin/plugin.json \
+    plugins/agent-message/.antigravity-plugin/plugin.json; do
     VERSION="$version" bun -e '
       const path = process.argv[1];
       const manifest = await Bun.file(path).json();

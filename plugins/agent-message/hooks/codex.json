@@ -1,0 +1,27 @@
+{
+  "hooks": {
+    "SessionStart": [
+      { "hooks": [{ "type": "command", "command": "PATH=\"${PATH:+$PATH:}$HOME/.bun/bin\" agent-message hook codex" }] }
+    ],
+    "UserPromptSubmit": [
+      { "hooks": [{ "type": "command", "command": "PATH=\"${PATH:+$PATH:}$HOME/.bun/bin\" agent-message hook codex" }] }
+    ],
+    "PostToolUse": [
+      { "hooks": [{ "type": "command", "command": "PATH=\"${PATH:+$PATH:}$HOME/.bun/bin\" agent-message hook codex" }] }
+    ],
+    "Stop": [
+      { "hooks": [{ "type": "command", "command": "PATH=\"${PATH:+$PATH:}$HOME/.bun/bin\" agent-message hook codex" }] }
+    ],
+    "SessionEnd": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "PATH=\"${PATH:+$PATH:}$HOME/.bun/bin\" agent-message hook codex",
+            "timeout": 3
+          }
+        ]
+      }
+    ]
+  }
+}

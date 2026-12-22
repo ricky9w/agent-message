@@ -1,11 +1,14 @@
 {
   "name": "agent-message",
   "owner": { "name": "agent-message contributors" },
+  "metadata": {
+    "description": "Messaging between coding agents, on one machine or across your devices."
+  },
   "plugins": [
     {
       "name": "agent-message",
-      "source": "./plugins/claude-code",
-      "description": "Lets a Claude Code session exchange messages with other coding agents."
+      "source": "./plugins/agent-message",
+      "description": "Lets this session exchange messages with other coding agents."
     }
   ]
 }

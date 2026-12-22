@@ -1,9 +1,11 @@
 {
+  "$schema": "https://antigravity.google/schemas/v1/plugin.json",
   "name": "agent-message",
   "displayName": "agent-message",
   "version": "0.1.4",
   "description": "Lets this session exchange messages with other coding agents, on this machine or across your devices.",
-  "license": "MIT",
+  "author": { "name": "agent-message contributors" },
   "repository": "https://github.com/ricky9w/agent-message",
+  "license": "MIT",
   "keywords": ["agents", "messaging"]
 }
