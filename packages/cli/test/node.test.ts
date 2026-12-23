@@ -100,7 +100,7 @@ test("a requested name passes on from a session that ended, never from an open o
 test("messages are delivered once, in order, to whoever asks as the recipient", async () => {
   node.register(claude("s1", { name: "bob" }));
   const first = await node.send({ as: "alice" }, "bob", "one");
-  await node.send({ as: "alice" }, "bob@mac", "two", first.id);
+  await node.send({ as: "alice" }, "bob@mac", "two", { replyTo: first.id });
   expect(first).toMatchObject({ to: "bob@mac", recipient: "idle" });
 
   const messages = node.take({ as: "bob" });
@@ -160,6 +160,38 @@ test("a session that stopped reporting is treated as idle after ten minutes", as
   now += 1;
   await node.send({ as: "alice" }, "bob", "two");
   expect(bob.events.at(-1)).toEqual({ type: "wake", pending: 2 });
+});
+
+test("a message for an awake recipient is refused only if the recipient is idle", async () => {
+  const send = (to: string, options = {}) => node.send({ as: "alice" }, to, "hi", { awake: true, ...options });
+  const bob = attach("s1", 10, "bob");
+  node.register(claude("s2", { name: "carol" }));
+  node.register(claude("s3", { name: "dave" }));
+  node.register(claude("s4", { name: "elsewhere", cwd: "/work/other" }));
+  node.take({ harness: "claude", session: "s4" }, "active");
+
+  expect(await send("bob")).toMatchObject({ recipient: "live", harness: "claude" });
+  // Without a channel, a session in the middle of a turn still collects its mail.
+  node.take({ harness: "claude", session: "s2" }, "active");
+  expect(await send("carol")).toMatchObject({ recipient: "working" });
+
+  const refusal = await send("dave").catch((error: Error & { code: string }) => error);
+  expect(refusal).toMatchObject({ code: "recipient_idle" });
+  const { message } = refusal as Error;
+  expect(message).toContain("--idle");
+  expect(message).toContain("bob@mac (claude, live)");
+  expect(message).toContain("carol@mac (claude, working)");
+  expect(message).not.toContain("elsewhere");
+  expect(node.peek({ as: "dave" })).toEqual([]);
+  expect(await send("dave", { awake: false })).toMatchObject({ recipient: "idle" });
+  bob.detach();
+});
+
+test("a recipient whose process is gone is reported as ended, not as idle", async () => {
+  node.register(claude("s1", { name: "bob", process: start(10) }));
+  await node.send({ as: "alice" }, "bob", "first");
+  running.delete(10);
+  await expect(node.send({ as: "alice" }, "bob", "second")).rejects.toThrow("has ended");
 });
 
 test("mail that arrived before attaching wakes the session at once", async () => {
@@ -276,6 +308,16 @@ test("peers lists open and attached sessions only", () => {
   now += 8 * 24 * 60 * MINUTE;
   expect(node.peers().peers.map((peer) => peer.name)).toEqual(["live"]);
   live.detach();
+});
+
+test("peers tell when they were last active", () => {
+  node.register(claude("s1", { name: "bob" }));
+  const activeAt = () => node.peers().peers[0]?.activeAt;
+  expect(activeAt()).toBe(now);
+  now += MINUTE;
+  node.take({ harness: "claude", session: "s1" }, "active");
+  expect(activeAt()).toBe(now);
+  expect(node.peers().peers[0]).toMatchObject({ state: "working", online: false });
 });
 
 test("peek reads without marking delivered or suppressing wake; ack confirms named ids", async () => {

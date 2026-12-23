@@ -51,7 +51,7 @@ export async function runNode(): Promise<void> {
       return {};
     },
     whoami: ({ caller }) => node.whoami(caller),
-    send: ({ caller, to, body, replyTo }) => node.send(caller, to, body, replyTo),
+    send: ({ caller, to, body, ...options }) => node.send(caller, to, body, options),
     take: ({ caller, turn }) => ({ messages: node.take(caller, turn) }),
     peek: ({ caller }) => ({ messages: node.peek(caller) }),
     ack: ({ caller, ids }) => ({ acked: node.ack(caller, ids) }),

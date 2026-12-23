@@ -124,15 +124,19 @@ test("two devices pair through the relay and their agents exchange messages", as
   await until(async () => (await alpha.run("peers")).stdout.includes("bob@beta"), "alpha to list bob@beta");
   await until(async () => (await beta.run("peers")).stdout.includes("alice@alpha"), "beta to list alice@alpha");
 
-  // A message crosses, and so does the reply.
+  // Nobody wakes bob, so a first message has to be meant for later.
+  expect((await alpha.run("send", "bob@beta", "hi", "--as", "alice")).stderr).toContain("is idle");
+
+  // A message crosses, and so does the reply, which needs no such flag.
   const sent = await alpha.json<{ id: string; recipient: string }>(
     "send",
     "bob@beta",
     "hello across devices",
+    "--idle",
     "--as",
     "alice",
   );
-  expect(sent.recipient).toBe("remote");
+  expect(sent.recipient).toBe("idle");
   const inbox = await until(async () => {
     const messages = await beta.json<{ id: string; from: string; body: string }[]>("inbox", "--as", "bob");
     return messages.length && messages;
@@ -158,7 +162,7 @@ test("two devices pair through the relay and their agents exchange messages", as
     const status = await alpha.status();
     return status.state === "joined" && status.devices.some((d) => d.name === "beta" && !d.online);
   }, "alpha to see beta offline");
-  await alpha.run("send", "bob@beta", "while you were out", "--as", "alice");
+  await alpha.run("send", "bob@beta", "while you were out", "--idle", "--as", "alice");
   await until(async () => {
     const status = await alpha.status();
     return status.state === "joined" && status.pending === 0;

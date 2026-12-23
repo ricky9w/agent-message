@@ -98,8 +98,8 @@ automatic name and is told so.
 The same commands work from a terminal, with `--as <name>` to say who you are:
 
 ```sh
-agent-message peers                                  # who is reachable
-agent-message send reviewer "PR 42 is ready" --as me
+agent-message peers                                  # who is reachable, most recently active first
+agent-message send reviewer "PR 42 is ready" --as me # refused if reviewer is idle; add --idle to leave it
 agent-message inbox --as me                          # read replies
 ```
 
@@ -130,7 +130,10 @@ A session that is idle sees nothing until one of those happens, unless it can be
 - **Antigravity App:** the bundled sidecar bridge wakes idle GUI conversations automatically and
   registers a `live` `agy` agent that can open new GUI conversations in any project.
 
-`agent-message peers` shows which sessions are `live` (can be woken) and which are `idle`.
+`agent-message peers` shows which sessions are `live` (can be woken), `working` (in the middle of a turn,
+so they read messages soon) or `idle`. It lists the 20 most recently active on each device; `--all` lists
+the rest. A first message to an idle session is refused unless it is sent with `--idle`, so that nothing
+ends up in a session that nobody will turn to again. Answers (`--reply-to`) are always sent.
 
 ## Across devices
 

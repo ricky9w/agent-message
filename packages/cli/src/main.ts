@@ -5,7 +5,7 @@ import { channel } from "./channel.ts";
 import { NodeUnavailable, rpc } from "./client.ts";
 import { hook } from "./hook.ts";
 import { logPath } from "./paths.ts";
-import { renderMessage } from "./render.ts";
+import { renderMessage, renderPeers } from "./render.ts";
 import { runNode } from "./server.ts";
 import { sidecar } from "./sidecar.ts";
 import { version } from "./version.ts";
@@ -17,8 +17,10 @@ Usage: agent-message <command> [options]
 Messaging
   send <to> [text]        Send a message; reads the text from stdin when omitted or "-"
       --reply-to <id>       Mark it as the answer to an earlier message
+      --idle                Leave a first message for a session that is idle
   inbox                   Print and clear the messages waiting for you
-  peers                   List the agents you can reach
+  peers                   List the agents you can reach, the most recently active first
+      --all                 List all of them
   whoami                  Print your own address
 
 Devices (optional, for messaging across machines)
@@ -49,6 +51,8 @@ const { values: flags, positionals } = parseArgs({
     as: { type: "string" },
     "reply-to": { type: "string" },
     "device-name": { type: "string" },
+    idle: { type: "boolean" },
+    all: { type: "boolean" },
     json: { type: "boolean" },
     help: { type: "boolean", short: "h" },
     version: { type: "boolean", short: "v" },
@@ -202,13 +206,20 @@ async function main(): Promise<void> {
     case "send": {
       const to = required(first, "recipient");
       const body = second === undefined || second === "-" ? await Bun.stdin.text() : second;
-      const result = await rpc("send", { caller: caller(), to, body, replyTo: flags["reply-to"] });
+      const replyTo = flags["reply-to"];
+      // Whoever asked something is owed the answer, awake or not.
+      const result = await rpc("send", { caller: caller(), to, body, replyTo, awake: !flags.idle && !replyTo });
       const outcome = {
         live: "The recipient is live and is being notified.",
-        idle: "It will be read when the recipient is next active.",
-        remote: "It is on its way to the other device.",
+        working: "The recipient is working and reads it shortly.",
+        idle: "The recipient is idle and reads it when its session is next active.",
+        offline: "The other device is offline and gets it when it reconnects.",
+        unknown: "It is on its way to the other device.",
       }[result.recipient];
-      return print(result, `Sent ${result.id} to ${result.to}. ${outcome}`);
+      return print(
+        result,
+        `Sent ${result.id} to ${result.to}${result.harness ? ` (${result.harness})` : ""}. ${outcome}`,
+      );
     }
     case "inbox": {
       const { messages } = await rpc("take", { caller: caller() });
@@ -216,15 +227,8 @@ async function main(): Promise<void> {
     }
     case "peers": {
       const { peers } = await rpc("peers", {});
-      const rows = peers.map((peer) => [peer.address, peer.harness, peer.online ? "live" : "idle", peer.cwd]);
-      const widths = [0, 1, 2].map((column) => Math.max(...rows.map((row) => row[column]!.length)));
-      const table = rows.map((row) =>
-        row
-          .map((cell, column) => cell.padEnd(widths[column] ?? 0))
-          .join("  ")
-          .trimEnd(),
-      );
-      return print(peers, rows.length ? table.join("\n") : "No agents are registered.");
+      // The complete list is for programs; what an agent reads into its context is kept short.
+      return print(peers, renderPeers(peers, Date.now(), flags.all ? Number.POSITIVE_INFINITY : undefined));
     }
     case "whoami": {
       const result = await rpc("whoami", { caller: caller() });

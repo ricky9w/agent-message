@@ -1,4 +1,4 @@
-import type { Message } from "./api.ts";
+import type { Message, Peer } from "./api.ts";
 
 /** One message as it is shown to a model or a person. */
 export function renderMessage({ id, from, sentAt, replyTo, body }: Message): string {
@@ -34,3 +34,39 @@ export const CHANNEL_INSTRUCTIONS =
 /** Text of the channel event that wakes a session. It carries no message content. */
 export const renderWake = (pending: number): string =>
   `${pending === 1 ? "A message" : `${pending} messages`} from other agents ${pending === 1 ? "is" : "are"} waiting. Run \`agent-message inbox\` to read.`;
+
+/** How many agents of each device are listed unless all are asked for. */
+const LISTED_PER_DEVICE = 20;
+
+function age(ms: number): string {
+  const minutes = Math.max(0, Math.floor(ms / 60_000));
+  if (minutes < 60) return `${minutes}m`;
+  return minutes < 48 * 60 ? `${Math.floor(minutes / 60)}h` : `${Math.floor(minutes / (24 * 60))}d`;
+}
+
+/** The agents of each device as a table, the most recently active first. */
+export function renderPeers(peers: Peer[], now: number, limit = LISTED_PER_DEVICE): string {
+  if (!peers.length) return "No agents are registered.";
+  const byDevice = Map.groupBy(peers, (peer) => peer.device);
+  const shown = [...byDevice.values()].flatMap((agents) =>
+    agents.toSorted((a, b) => (b.activeAt ?? 0) - (a.activeAt ?? 0)).slice(0, limit),
+  );
+  const rows = shown.map(({ address, harness, state, activeAt, cwd }) => [
+    address,
+    harness,
+    state,
+    activeAt === undefined ? "-" : age(now - activeAt),
+    cwd,
+  ]);
+  rows.unshift(["ADDRESS", "HARNESS", "STATE", "ACTIVE", "DIRECTORY"]);
+  const widths = rows[0]!.map((_, column) => Math.max(...rows.map((row) => row[column]!.length)));
+  const lines = rows.map((row) =>
+    row
+      .map((cell, column) => cell.padEnd(widths[column]!))
+      .join("  ")
+      .trimEnd(),
+  );
+  const hidden = peers.length - shown.length;
+  if (hidden) lines.push(`${hidden} less recently active not shown. Run \`agent-message peers --all\` to list them.`);
+  return lines.join("\n");
+}
