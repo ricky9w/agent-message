@@ -50,9 +50,11 @@ undelivered mail.
 checks every minute. An `end` for an attached session takes effect when the attachment closes. A
 harness process that moves on to another session (`/clear`, resume) takes its attachment along, and
 the name too if the new session has none yet. The node recognises this by the process that reports the
-new session being the attached one; a harness started from within a session is another process.
-One process of the Antigravity App serves all its conversations, so it is not recorded, and the
-sidecar reports which of them are over. A session of which neither is known expires after seven days.
+new session; a harness started from within a session is another process. An adapter that reconnects is
+attached to the session its process runs now.
+The Antigravity App and the Codex app server serve many sessions with one process, so those processes
+are not recorded. The sidecar reports which App conversations are over. A session whose process is not
+known expires seven days after it last registered.
 
 **What is stored.** Agents, their inboxes, envelopes waiting for the relay, and the device roster.
 An agent's harness process is recorded when the session registers.

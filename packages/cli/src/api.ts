@@ -44,7 +44,7 @@ export type NetworkStatus =
 /** Requests the node answers on its Unix socket, as `POST /rpc` with `{ op, params }`. */
 export type Api = {
   ping: { params: Record<string, never>; result: { version: string; pid: number; device: string } };
-  /** A harness session started or resumed. `process` is the harness process, if it runs only this session. */
+  /** A harness session started or resumed. `process` is the harness process, if it runs one session at a time. */
   register: { params: Session & { process?: ProcessRef }; result: { address: string; messages: Message[] } };
   /** A harness session ended. */
   end: { params: { harness: string; session: string }; result: Record<string, never> };

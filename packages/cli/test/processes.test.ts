@@ -8,6 +8,7 @@ const processes = parseProcesses(`
   120   110 Sun Nov 29 09:01:01 2026     claude
   121   120 Sun Nov 29 09:01:02 2026     sh
   130   110 Sun Nov 29 09:02:00 2026     agy
+  140   110 Sun Nov 29 09:02:30 2026     codex
   200     1 Sun Nov 29 09:03:00 2026     /Applications/An App.app/Contents/bin/language_server
   210   200 Sun Nov 29 09:03:01 2026     -zsh
 `);
@@ -20,8 +21,10 @@ test("a hook belongs to the nearest process that is not a shell", () => {
   expect(owningProcess("claude", 999, processes)).toBeUndefined();
 });
 
-test("the Antigravity App's process stands for no single conversation", () => {
+test("a process that serves many sessions stands for none of them", () => {
   expect(owningProcess("antigravity", 210, processes)).toBeUndefined();
+  expect(owningProcess("codex", 140, processes, () => "codex exec hello")?.pid).toBe(140);
+  expect(owningProcess("codex", 140, processes, () => "/opt/codex app-server --listen unix://")).toBeUndefined();
 });
 
 test("a process is recognised by its id and its start", () => {
@@ -29,6 +32,17 @@ test("a process is recognised by its id and its start", () => {
   expect(isRunning({ pid, startedAt: startedAt + 1000 }, processes)).toBe(true);
   expect(isRunning({ pid, startedAt: startedAt - 60_000 }, processes)).toBe(false);
   expect(isRunning({ pid: 999, startedAt }, processes)).toBe(false);
+});
+
+test("a machine where ps cannot run has no known processes", () => {
+  const path = process.env.PATH;
+  process.env.PATH = "/nonexistent";
+  try {
+    expect(listProcesses().size).toBe(0);
+    expect(owningProcess("claude", 1)).toBeUndefined();
+  } finally {
+    process.env.PATH = path;
+  }
 });
 
 test("reads this machine's processes", () => {

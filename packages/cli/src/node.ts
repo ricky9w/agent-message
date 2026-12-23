@@ -21,11 +21,11 @@ import {
   type Session,
 } from "./api.ts";
 import { Network } from "./network.ts";
-import { isRunning, listProcesses } from "./processes.ts";
+import { isRunning, isSame, listProcesses } from "./processes.ts";
 import type { Agent, Store } from "./store.ts";
 import { WORDS } from "./words.ts";
 
-/** Agents that neither ended nor registered within this window are still listed as peers. */
+/** How long after registering a session is listed as a peer if the node cannot tell whether it still exists. */
 const LISTED_MS = 7 * 24 * 60 * 60 * 1000;
 
 /** `seenAt` is only rewritten when it is older than this, so routine calls do not touch the disk. */
@@ -84,20 +84,16 @@ export class Node {
    */
   register({ harness, session, cwd, name, process }: Session & { process?: ProcessRef }): Agent {
     let agent = this.store.agentBySession(harness, session);
-    // A harness process that already has a channel reports another session: it moved on to that one.
-    const channel =
-      process &&
-      [...this.attachments].find(
-        ([existing, attachment]) => attachment.pid === process.pid && this.store.agent(existing)?.harness === harness,
-      );
-    if (channel && channel[0] !== agent?.name) {
-      const [previous, attachment] = channel;
-      this.attachments.delete(previous);
-      this.ending.delete(previous);
-      this.busyUntil.delete(previous);
-      if (agent) this.finish(previous);
-      else agent = this.store.agent(previous);
-      if (agent) this.attachments.set(agent.name, attachment);
+    // A harness process that had another session moved on to this one, and takes its channel along.
+    const previous = process && this.agentOfProcess(harness, process);
+    if (previous && previous.name !== agent?.name) {
+      const attachment = this.attachments.get(previous.name);
+      this.attachments.delete(previous.name);
+      this.ending.delete(previous.name);
+      this.busyUntil.delete(previous.name);
+      if (agent) this.finish(previous.name);
+      else agent = previous;
+      if (attachment) this.attachments.set(agent.name, attachment);
     }
 
     const now = this.now();
@@ -150,7 +146,9 @@ export class Node {
 
   /** Connects a wake-up channel to a session, replacing any earlier one. Returns the agent and a function that detaches. */
   attach(session: Session, attachment: Attachment): { agent: Agent; detach: () => void } {
-    const agent = this.register(session);
+    // An adapter that reconnects may still name the session its harness process was started with.
+    const current = attachment.pid ? this.agentOfPid(session.harness, attachment.pid) : undefined;
+    const agent = current ?? this.register(session);
     const previous = this.attachments.get(agent.name);
     previous?.send({ type: "superseded" });
     previous?.close();
@@ -361,14 +359,36 @@ export class Node {
     );
   }
 
-  /** Whether the session counts as existing: attached, or neither ended nor long forgotten. */
+  /** The agent of the session that this harness process ran until now. */
+  private agentOfProcess(harness: string, process: ProcessRef): Agent | undefined {
+    return this.store.agents().find((agent) => {
+      if (agent.harness !== harness) return false;
+      if (this.attachments.get(agent.name)?.pid === process.pid) return true;
+      return agent.open && agent.process !== undefined && isSame(agent.process, process);
+    });
+  }
+
+  /** The agent whose session runs in this process, if the process is known and still the same one. */
+  private agentOfPid(harness: string, pid: number): Agent | undefined {
+    const agent = this.store
+      .agents()
+      .find((candidate) => candidate.harness === harness && candidate.open && candidate.process?.pid === pid);
+    return agent && isRunning(agent.process!, this.processes()) ? agent : undefined;
+  }
+
+  /**
+   * Whether the session counts as existing: attached, or not ended. If nothing would tell the node that it ended,
+   * because its process is not known, it is given up after a while.
+   */
   private isOpen(agent: Agent): boolean {
-    return this.attachments.has(agent.name) || (agent.open && agent.seenAt > this.now() - LISTED_MS);
+    if (this.attachments.has(agent.name)) return true;
+    return agent.open && (agent.process !== undefined || agent.seenAt > this.now() - LISTED_MS);
   }
 
   /** Closes an agent. It stays known if it has messages, so that the session finds them when it is resumed. */
   private finish(name: string): void {
     this.activeAt.delete(name);
+    this.busyUntil.delete(name);
     const agent = this.store.agent(name);
     if (agent && !this.store.deleteAgentIfUnused(name)) this.store.saveAgent({ ...agent, open: false });
   }
@@ -378,7 +398,8 @@ export class Node {
       if (!isName(requested)) throw new ApiError("invalid_name", `Invalid agent name: ${requested}`);
       if (this.store.agent(requested)) this.reap();
       const holder = this.store.agent(requested);
-      if (holder && this.isOpen(holder))
+      // A name used with `--as` in a terminal is no session, and gives way to one.
+      if (holder && holder.harness !== "cli" && this.isOpen(holder))
         throw new ApiError("name_taken", `The name "${requested}" belongs to another open session`);
       return requested;
     }
