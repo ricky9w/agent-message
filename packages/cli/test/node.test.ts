@@ -234,6 +234,28 @@ test("a channel follows its harness process to a new session", async () => {
   expect(names()).toContain("bob");
 });
 
+test("a process without a channel also has one session at a time", () => {
+  const agy = (session: string, extra = {}) => ({ harness: "antigravity", session, cwd: "/work/app", ...extra });
+  const process = start(10);
+  node.register(agy("c1", { name: "reviewer", process }));
+  // A new conversation in the same process, whose harness does not report the end of the old one.
+  expect(node.register(agy("c2", { name: "reviewer", process })).name).toBe("reviewer");
+  expect(names()).toEqual(["reviewer"]);
+});
+
+test("a channel that reconnects finds the session its process has moved on to", async () => {
+  const channel = attach("s1", 4242, "bob");
+  node.end("claude", "s1");
+  node.register(claude("s2", { process: start(4242) }));
+  // The node restarts: the channel comes back and still names the session it was started with.
+  channel.detach();
+  const back = attach("s1", 4242);
+  expect(back.agent).toMatchObject({ name: "bob", session: "s2" });
+  expect(names()).toEqual(["bob"]);
+  await node.send({ as: "alice" }, "bob", "hello");
+  expect(back.wakes()).toBe(1);
+});
+
 test("a harness started by an attached session leaves that session its name and channel", async () => {
   const parent = attach("parent", 100);
   const child = node.register(claude("child", { process: start(200) }));
@@ -282,6 +304,28 @@ test("a session ends with its harness process, also if the process id was reused
   node.reap();
   expect(node.take({ harness: "claude", session: "killed" }).map((message) => message.body)).toEqual(["for later"]);
   expect(names()).not.toContain(reused.name);
+});
+
+test("a session that still runs keeps its place and its name for as long as it does", () => {
+  node.register(claude("s1", { name: "bob", process: start(1) }));
+  now += 40 * 24 * 60 * MINUTE;
+  node.prune();
+  expect(names()).toEqual(["bob"]);
+  expect(() => node.register(claude("s2", { name: "bob" }))).toThrow("another open session");
+});
+
+test("a name used in a terminal gives way to a session", () => {
+  node.whoami({ as: "reviewer" });
+  expect(node.register(claude("s1", { name: "reviewer" })).name).toBe("reviewer");
+});
+
+test("a session that takes a name does not count as busy because its predecessor was", async () => {
+  node.register(claude("s1", { name: "bob" }));
+  node.take({ harness: "claude", session: "s1" }, "active");
+  node.end("claude", "s1");
+  const next = attach("s2", 10, "bob");
+  await node.send({ as: "alice" }, "bob", "hello");
+  expect(next.wakes()).toBe(1);
 });
 
 test("nothing ends when the process list cannot be read", () => {

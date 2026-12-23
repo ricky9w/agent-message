@@ -12,7 +12,7 @@ export type Agent = {
   open: boolean;
   /** When the session last registered, in milliseconds since the Unix epoch. */
   seenAt: number;
-  /** The harness process the session was started in, if that process runs only this session. */
+  /** The harness process the session was started in, if that process runs one session at a time. */
   process?: ProcessRef;
 };
 
@@ -244,7 +244,8 @@ export class Store {
     this.db.query("DELETE FROM messages WHERE delivered_at < ?").run(now - HISTORY_MS);
     this.db.query("DELETE FROM outbox WHERE expires < ?").run(now);
     for (const agent of this.agents()) {
-      if (agent.seenAt < now - HISTORY_MS && !attached.has(agent.name)) this.deleteAgentIfUnused(agent.name);
+      if (agent.seenAt < now - HISTORY_MS && !attached.has(agent.name) && !(agent.open && agent.process))
+        this.deleteAgentIfUnused(agent.name);
     }
   }
 }

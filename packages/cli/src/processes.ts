@@ -25,27 +25,47 @@ export function parseProcesses(output: string): Map<number, Row> {
   return rows;
 }
 
-export function listProcesses(): Map<number, Row> {
-  const { stdout } = Bun.spawnSync(["ps", "-axo", "pid=,ppid=,lstart=,comm="], {
-    env: { ...process.env, LC_ALL: "C", TZ: "UTC" },
-  });
-  return parseProcesses(stdout.toString());
+/** Output of `ps`, or nothing if it is missing, forbidden (as in some sandboxes) or fails half-way. */
+function ps(...args: string[]): string {
+  try {
+    const { stdout, exitCode } = Bun.spawnSync(["ps", ...args], {
+      env: { ...process.env, LC_ALL: "C", TZ: "UTC" },
+    });
+    return exitCode === 0 ? stdout.toString() : "";
+  } catch {
+    return "";
+  }
 }
+
+/** The processes of this machine. Empty if they cannot be read. */
+export const listProcesses = (): Map<number, Row> => parseProcesses(ps("-axo", "pid=,ppid=,lstart=,comm="));
+
+const argumentsOf = (pid: number): string => ps("-o", "args=", "-p", String(pid));
 
 /**
  * The harness process that started a hook: the nearest ancestor that is not a shell. Going further up would
- * reach the session that this one was started from. Undefined for the Antigravity App, where one process serves
- * every conversation and says nothing about a single one; only the `agy` CLI runs a conversation of its own.
+ * reach the session that this one was started from. Undefined for the Antigravity App and the Codex app server,
+ * where one process serves many sessions and says nothing about a single one.
  */
-export function owningProcess(harness: string, from: number, processes = listProcesses()): ProcessRef | undefined {
+export function owningProcess(
+  harness: string,
+  from: number,
+  processes = listProcesses(),
+  args = argumentsOf,
+): ProcessRef | undefined {
   let row = processes.get(from);
   while (row && SHELLS.has(row.command)) row = processes.get(row.parent);
   if (!row || (harness === "antigravity" && row.command !== "agy")) return undefined;
+  if (harness === "codex" && /\sapp-server\b/.test(args(row.pid))) return undefined;
   return { pid: row.pid, startedAt: row.startedAt };
 }
 
+/** Whether both name the same process, and not one that got the id of another. */
+export const isSame = (a: ProcessRef, b: ProcessRef): boolean =>
+  a.pid === b.pid && Math.abs(a.startedAt - b.startedAt) <= START_TOLERANCE_MS;
+
 /** Whether the process still runs, as opposed to being gone or its id having passed to another one. */
-export function isRunning({ pid, startedAt }: ProcessRef, processes: ReadonlyMap<number, ProcessRef>): boolean {
-  const current = processes.get(pid);
-  return current !== undefined && Math.abs(current.startedAt - startedAt) <= START_TOLERANCE_MS;
+export function isRunning(process: ProcessRef, processes: ReadonlyMap<number, ProcessRef>): boolean {
+  const current = processes.get(process.pid);
+  return current !== undefined && isSame(current, process);
 }

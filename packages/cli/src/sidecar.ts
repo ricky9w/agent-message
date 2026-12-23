@@ -677,12 +677,18 @@ export async function sidecar(): Promise<void> {
         }
         // The list leaves out more than what is over, so ask about the conversation itself, once.
         if (unlisted.has(conversationId)) continue;
-        const known = attached.has(conversationId);
-        if (await isConversationOver(() => getConversation(conversationId), known)) {
-          await endConversation(conversationId);
-        } else {
-          unlisted.add(conversationId);
-          attached.get(conversationId)?.abort();
+        try {
+          if (await isConversationOver(() => getConversation(conversationId), attached.has(conversationId))) {
+            await endConversation(conversationId);
+          } else {
+            unlisted.add(conversationId);
+            attached.get(conversationId)?.abort();
+          }
+        } catch (error) {
+          // Tried again on the next sync, without holding up the other conversations.
+          console.error(
+            `agent-message sidecar: could not check ${conversationId}: ${error instanceof Error ? error.message : error}`,
+          );
         }
       }
     } catch (error) {
