@@ -8,6 +8,9 @@ export type { AgentInfo, Message };
  */
 export type Caller = { as?: string; harness?: string; session?: string; managed?: boolean; cwd?: string };
 
+/** A process, told apart from a later one with the same id by when it started (milliseconds since the Unix epoch). */
+export type ProcessRef = { pid: number; startedAt: number };
+
 export type Session = { harness: string; session: string; cwd: string; name?: string };
 
 export type Peer = AgentInfo & { address: string; device: string };
@@ -34,8 +37,8 @@ export type NetworkStatus =
 /** Requests the node answers on its Unix socket, as `POST /rpc` with `{ op, params }`. */
 export type Api = {
   ping: { params: Record<string, never>; result: { version: string; pid: number; device: string } };
-  /** A harness session started or resumed. `ancestors` are the caller's parent process ids, nearest first. */
-  register: { params: Session & { ancestors?: number[] }; result: { address: string; messages: Message[] } };
+  /** A harness session started or resumed. `process` is the harness process, if it runs only this session. */
+  register: { params: Session & { process?: ProcessRef }; result: { address: string; messages: Message[] } };
   /** A harness session ended. */
   end: { params: { harness: string; session: string }; result: Record<string, never> };
   whoami: { params: { caller: Caller }; result: { address: string } };

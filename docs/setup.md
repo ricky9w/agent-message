@@ -229,7 +229,7 @@ Expected:
 After completing the `[USER]` steps above:
 
 1. Start two sessions (in any installed harness or combination of harnesses). Each session's
-   `SessionStart` hook announces its address (for example `app-3f2a@laptop`).
+   `SessionStart` hook announces its address (for example `app-squat-ocean@laptop`).
 2. In session A, ask it to run `agent-message peers` (both sessions appear) and send a message to
    session B.
 3. Session B receives the message (immediately if `live`, or at its next activity if `idle`) and

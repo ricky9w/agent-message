@@ -1,5 +1,6 @@
 import { Database } from "bun:sqlite";
 import { type Envelope, MESSAGE_TTL_MS, type Message, type RosterEntry } from "@agent-message/protocol";
+import type { ProcessRef } from "./api.ts";
 
 /** A session known to this node. `harness` and `session` together identify it; `name` is its address. */
 export type Agent = {
@@ -11,6 +12,8 @@ export type Agent = {
   open: boolean;
   /** When the session last registered, in milliseconds since the Unix epoch. */
   seenAt: number;
+  /** The harness process the session was started in, if that process runs only this session. */
+  process?: ProcessRef;
 };
 
 /** How long delivered messages and idle agents are remembered. */
@@ -24,6 +27,8 @@ const SCHEMA = `
     cwd TEXT NOT NULL,
     open INTEGER NOT NULL,
     seen_at INTEGER NOT NULL,
+    pid INTEGER,
+    pid_started_at INTEGER,
     UNIQUE (harness, session)
   );
   CREATE TABLE IF NOT EXISTS messages (
@@ -45,8 +50,22 @@ const SCHEMA = `
   CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
 `;
 
-type AgentRow = { name: string; harness: string; session: string; cwd: string; open: number; seen_at: number };
-const toAgent = ({ seen_at, open, ...row }: AgentRow): Agent => ({ ...row, open: open === 1, seenAt: seen_at });
+type AgentRow = {
+  name: string;
+  harness: string;
+  session: string;
+  cwd: string;
+  open: number;
+  seen_at: number;
+  pid: number | null;
+  pid_started_at: number | null;
+};
+const toAgent = ({ seen_at, open, pid, pid_started_at, ...row }: AgentRow): Agent => ({
+  ...row,
+  open: open === 1,
+  seenAt: seen_at,
+  ...(pid !== null && pid_started_at !== null ? { process: { pid, startedAt: pid_started_at } } : {}),
+});
 
 /**
  * Durable state of a node: agents, their inboxes, envelopes waiting for the relay, and the device roster.
@@ -60,6 +79,10 @@ export class Store {
     this.db = new Database(path, { create: true, strict: true });
     this.db.exec("PRAGMA locking_mode = EXCLUSIVE; PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL");
     this.db.exec(SCHEMA);
+    // Databases made before 0.2.0 lack the process columns.
+    const columns = this.db.query<{ name: string }, []>("PRAGMA table_info(agents)").all();
+    if (!columns.some(({ name }) => name === "pid"))
+      this.db.exec("ALTER TABLE agents ADD COLUMN pid INTEGER; ALTER TABLE agents ADD COLUMN pid_started_at INTEGER");
   }
 
   close(): void {
@@ -88,11 +111,21 @@ export class Store {
   saveAgent(agent: Agent): void {
     this.db
       .query(
-        `INSERT INTO agents (name, harness, session, cwd, open, seen_at) VALUES (?, ?, ?, ?, ?, ?)
+        `INSERT INTO agents (name, harness, session, cwd, open, seen_at, pid, pid_started_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
          ON CONFLICT (name) DO UPDATE SET harness = excluded.harness, session = excluded.session,
-           cwd = excluded.cwd, open = excluded.open, seen_at = excluded.seen_at`,
+           cwd = excluded.cwd, open = excluded.open, seen_at = excluded.seen_at,
+           pid = excluded.pid, pid_started_at = excluded.pid_started_at`,
       )
-      .run(agent.name, agent.harness, agent.session, agent.cwd, agent.open ? 1 : 0, agent.seenAt);
+      .run(
+        agent.name,
+        agent.harness,
+        agent.session,
+        agent.cwd,
+        agent.open ? 1 : 0,
+        agent.seenAt,
+        agent.process?.pid ?? null,
+        agent.process?.startedAt ?? null,
+      );
   }
 
   /** Removes an agent that never received anything. Returns whether it was removed. */
