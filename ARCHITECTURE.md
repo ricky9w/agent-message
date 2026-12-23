@@ -47,7 +47,9 @@ another one. A new session may request a name that an ended session held and the
 undelivered mail.
 
 **When a session ends.** The harness says so (`end`), or the process it ran in is gone, which the node
-checks every minute. An `end` for an attached session takes effect when the attachment closes. A
+checks every minute. An `end` for an attached session takes effect when the attachment closes.
+Hooks run beside their harness, so one may arrive after the `end`: from then on only registering or
+attaching opens the session again, and its mail waits until then. A
 harness process that moves on to another session (`/clear`, resume) takes its attachment along, and
 the name too if the new session has none yet. The node recognises this by the process that reports the
 new session; a harness started from within a session is another process. An adapter that reconnects is
@@ -89,7 +91,8 @@ An adapter is the part that knows one harness. All three adapter entry points be
   waiting mail and return it as `additionalContext`, and at `Stop` waiting mail blocks stopping so
   the session continues with the messages. Hooks inside subagents (`agent_id` present) are ignored.
 - **Antigravity (App and CLI)** runs native protojson hooks at `SessionStart`, `PreInvocation`, and
-  `Stop`. There is no `SessionEnd`.
+  `Stop`. There is no `SessionEnd`. A `PreInvocation` registers a conversation again that the sidecar
+  reported as over, since the user may continue one after unarchiving it.
   Subagents (`rootConversationId !== conversationId`) are ignored.
 
 **Channel** (`packages/cli/src/channel.ts`). A minimal MCP server over stdio that declares Claude

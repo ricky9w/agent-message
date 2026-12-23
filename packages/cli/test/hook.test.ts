@@ -104,6 +104,22 @@ test("antigravity PreInvocation returns empty object when idle and systemMessage
   });
 });
 
+test("a late hook of an ended session stays quiet, but an Antigravity conversation that goes on registers again", async () => {
+  const { fn, calls } = stub((op) => {
+    if (op === "take") throw new ApiError("session_ended", "This session has ended.");
+    return { address: "app-1234@mac", messages: [sample] };
+  });
+  const late = { hook_event_name: "PostToolUse", session_id: "1234", cwd: "/work/app" };
+  expect(await handleHook("claude", late, { call: fn })).toBeUndefined();
+  expect(calls.map(({ op }) => op)).toEqual(["take"]);
+
+  const going = { hookEventName: "PreInvocation", conversationId: "abcd", cwd: "/work/repo" };
+  expect(await handleHook("antigravity", going, { call: fn, owner: () => undefined })).toEqual({
+    injectSteps: [{ systemMessage: { systemMessage: expect.stringContaining("hello") } }],
+  });
+  expect(calls.at(-1)).toMatchObject({ op: "register", params: { harness: "antigravity", session: "abcd" } });
+});
+
 test("antigravity Stop continues on NO_TOOL_CALL and ignores canceled or errored turns", async () => {
   const { fn, calls } = stub(() => ({ messages: [sample] }));
 

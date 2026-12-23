@@ -59,6 +59,9 @@ registered only by its harness adapter (`register` or `POST /attach`); an unregi
 managed session is refused instead of registered, and may carry `as` only when `as` names that
 session's own agent.
 
+After `end`, only `register` or `POST /attach` opens the session again. Until then `take` is refused with
+`session_ended`, so that a late hook collects no messages, and other operations leave the session closed.
+
 `register` may carry `process`, the process id and start time of the harness process, if the
 session ends with that process, and `shared: true` in it if the process may run several sessions at once.
 Otherwise a session that the process had before ends, and passes its attachment on, as well as its name if

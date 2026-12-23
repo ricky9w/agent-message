@@ -59,6 +59,11 @@ export class Node {
   private readonly activeAt = new Map<string, number>();
   /** Attached agents whose session was reported as ended. The report takes effect when the attachment closes. */
   private readonly ending = new Set<string>();
+  /**
+   * Sessions reported as ended. Hooks run beside their harness, so one that was sent before the end may arrive
+   * after it. Only registering or attaching opens such a session again.
+   */
+  private readonly ended = new Set<string>();
   readonly network: Network;
 
   constructor(
@@ -84,6 +89,7 @@ export class Node {
    * a new session may ask for a name, which it gets unless an open session holds it.
    */
   register({ harness, session, cwd, name, process }: Session & { process?: HarnessProcess }): Agent {
+    this.ended.delete(sessionKey(harness, session));
     let agent = this.store.agentBySession(harness, session);
     // A harness process that had another session moved on to this one, and takes its channel along.
     const previous = process && !process.shared ? this.agentOfProcess(harness, process) : undefined;
@@ -126,6 +132,7 @@ export class Node {
    * may be moving on to another session, which then takes over the name together with the channel.
    */
   end(harness: string, session: string): void {
+    this.ended.add(sessionKey(harness, session));
     const agent = this.store.agentBySession(harness, session);
     if (!agent) return;
     if (this.attachments.has(agent.name)) this.ending.add(agent.name);
@@ -157,6 +164,7 @@ export class Node {
     const known = current ?? this.store.agentBySession(session.harness, session.session);
     const agent = known?.open ? known : this.register(session);
     this.ending.delete(agent.name);
+    this.ended.delete(sessionKey(agent.harness, agent.session));
     const previous = this.attachments.get(agent.name);
     previous?.send({ type: "superseded" });
     previous?.close();
@@ -236,8 +244,11 @@ export class Node {
   /**
    * Hands the caller its waiting messages. Delivery always happens this way, by the session asking,
    * so a message is never marked delivered on the strength of a push that the harness may have dropped.
+   * A session that has ended gets nothing: its messages wait until it is resumed.
    */
   take(caller: Caller, turn?: "active" | "ending"): Message[] {
+    if (caller.harness && caller.session && this.ended.has(sessionKey(caller.harness, caller.session)))
+      throw new ApiError("session_ended", "This session has ended. Its messages wait until it is resumed.");
     const { name } = this.resolve(caller);
     const messages = this.store.takeMessages(name, this.now());
     this.activeAt.set(name, this.now());
@@ -339,9 +350,21 @@ export class Node {
     if (caller.harness && caller.session) {
       // The caller's directory may differ from the session's, so an agent that is already known is left as it is.
       const agent = this.store.agentBySession(caller.harness, caller.session);
-      return agent?.open
-        ? agent
-        : this.register({ harness: caller.harness, session: caller.session, cwd: agent?.cwd ?? caller.cwd ?? "" });
+      if (agent?.open) return agent;
+      const { harness, session } = caller;
+      const cwd = agent?.cwd ?? caller.cwd ?? "";
+      if (!this.ended.has(sessionKey(harness, session))) return this.register({ harness, session, cwd });
+      // A command that outlived its session may still send in its name, which does not bring the session back.
+      return (
+        agent ?? {
+          name: this.pickName(harness, session, cwd),
+          harness,
+          session,
+          cwd,
+          open: false,
+          seenAt: this.now(),
+        }
+      );
     }
     throw new ApiError(
       "unknown_caller",
@@ -442,6 +465,8 @@ export class Node {
       }));
   }
 }
+
+const sessionKey = (harness: string, session: string): string => JSON.stringify([harness, session]);
 
 function address(text: string) {
   try {
