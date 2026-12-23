@@ -2,7 +2,7 @@ import { readdirSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import type { Message } from "@agent-message/protocol";
+import { formatAddress, type Message, parseAddress } from "@agent-message/protocol";
 import { attach, rpc } from "./client.ts";
 import { reconnectDelay, STABLE_MS } from "./reconnect.ts";
 import { renderWake } from "./render.ts";
@@ -16,6 +16,8 @@ const DEFAULT_MAX_IDLE_MS = 7 * 24 * 60 * 60 * 1000;
 const WAKE_COOLDOWN_MS = 10_000;
 const MAX_TITLE_CHARS = 60;
 const MAX_LIST_PAGES = 5;
+/** Marks the conversations this bridge started. Set on creation and not editable afterwards. */
+const BRIDGE_TAG = "agent-message";
 
 const MODEL_ALIASES: Record<string, string> = {
   neon: "gemini-4-neon-high",
@@ -36,6 +38,7 @@ export type AntigravityProject = {
 
 export type LaunchRequest =
   | { kind: "projects" }
+  | { kind: "archive"; addresses: string[] }
   | {
       kind: "launch";
       project?: string;
@@ -49,6 +52,7 @@ export type ProjectMatch = { ok: true; project: AntigravityProject } | { ok: fal
 
 export type ConversationSummary = {
   id?: string;
+  metadata?: { tags?: string[] };
   annotations?: { archived?: boolean; pinned?: boolean };
   state?: { runState?: string; updateTime?: string };
 };
@@ -76,11 +80,14 @@ const stripTrailingSlash = (path: string) => (path.length > 1 ? path.replace(/\/
 const nonEmpty = (value: unknown): string | undefined =>
   typeof value === "string" && value.trim() ? value.trim() : undefined;
 
-/** Parses a message sent to the Antigravity bridge as a project-list query, JSON, header+body, or plain prompt. */
+/** Parses a message sent to the Antigravity bridge as a project-list query, an archive request, JSON, header+body, or plain prompt. */
 export function parseLaunchRequest(body: string): LaunchRequest {
   const trimmed = body.trim();
   const lower = trimmed.toLowerCase();
   if (lower === "projects" || lower === "list" || lower === "list projects") return { kind: "projects" };
+  // Only a message of nothing but addresses: a prompt may well begin with the word "archive".
+  const [verb, ...addresses] = lower.split(/\s+/);
+  if (verb === "archive" && addresses.length && addresses.every(isAddress)) return { kind: "archive", addresses };
 
   if (trimmed.startsWith("{")) {
     try {
@@ -138,6 +145,16 @@ export function parseLaunchRequest(body: string): LaunchRequest {
   }
 
   return { kind: "launch", prompt: trimmed };
+}
+
+/** An address as sessions have it. A bare word is taken for one only if it looks like a session name. */
+function isAddress(text: string): boolean {
+  try {
+    const { device } = parseAddress(text);
+    return device !== undefined || text.includes("-");
+  } catch {
+    return false;
+  }
 }
 
 /** Resolves a model shortcut (such as "neon") or passes through a full model id or tier alias. */
@@ -308,6 +325,14 @@ export async function isConversationOver(
   }
 }
 
+/** Why the bridge will not archive a conversation, or undefined if it may. */
+export function archiveObstacle(conversation: ConversationSummary): string | undefined {
+  if (!conversation.metadata?.tags?.includes(BRIDGE_TAG)) return "it was not started through agent-message.";
+  if ((conversation.state?.runState ?? "RUN_STATE_IDLE") !== "RUN_STATE_IDLE")
+    return "it is still running. Try again when it is done.";
+  return undefined;
+}
+
 /** Whether a conversation fetched right before waking may be nudged with `agentapi send-message`. */
 export function canWakeConversation(conversation: ConversationSummary): boolean {
   if (conversation.annotations?.archived) return false;
@@ -381,8 +406,9 @@ async function runAgentApi(args: string[]): Promise<void> {
 
 /**
  * Antigravity App sidecar bridge:
- * 1. Registers a live launcher agent (default `agy`) that lists projects and starts new GUI conversations
- *    in any resolved project (and model) via `ConversationService/CreateConversation`.
+ * 1. Registers a live launcher agent (default `agy`) that lists projects, starts new GUI conversations
+ *    in any resolved project (and model) via `ConversationService/CreateConversation`, and archives those
+ *    it started when an agent asks.
  * 2. Attaches to active, non-archived Antigravity App conversations registered in agent-message and wakes
  *    idle ones via `agentapi send-message` when new messages arrive.
  */
@@ -497,12 +523,42 @@ export async function sidecar(): Promise<void> {
     });
   };
 
+  /** Archives one conversation that this bridge started. Returns what to tell the agent that asked. */
+  const archive = async (address: string): Promise<string> => {
+    const { agent, device } = parseAddress(address);
+    const [{ sessions }, node] = await Promise.all([rpc("sessions", { harness: TARGET_HARNESS }), rpc("ping", {})]);
+    const target = device && device !== node.device ? undefined : sessions.find(({ name }) => name === agent);
+    if (!target)
+      return `No open Antigravity conversation has the address \`${address}\` here. It may be archived already.`;
+    const obstacle = archiveObstacle(await getConversation(target.session));
+    if (obstacle) return `Did not archive \`${address}\`: ${obstacle}`;
+    await callConversationService(lsAddress, csrfToken, "UpdateConversation", {
+      conversationId: target.session,
+      annotations: { archived: true },
+    });
+    await endConversation(target.session);
+    return `Archived \`${address}\`. Its transcript is kept, and the user can unarchive it in Antigravity.`;
+  };
+
   const handleMessage = async (message: Message) => {
     const request = parseLaunchRequest(message.body);
     const projects = loadProjects(projectsDir);
 
     if (request.kind === "projects") {
       await reply(message, `Available Antigravity projects:\n${formatProjects(projects)}`);
+      return;
+    }
+
+    if (request.kind === "archive") {
+      const results: string[] = [];
+      for (const address of request.addresses) {
+        results.push(
+          await archive(address).catch(
+            (error) => `Could not archive \`${address}\`: ${error instanceof Error ? error.message : error}`,
+          ),
+        );
+      }
+      await reply(message, results.join("\n"));
       return;
     }
 
@@ -527,6 +583,7 @@ export async function sidecar(): Promise<void> {
     const cwd = match.project.folders[0] ?? "";
 
     try {
+      const { device } = await rpc("ping", {});
       let conversationId: string;
       let address: string;
 
@@ -540,7 +597,7 @@ export async function sidecar(): Promise<void> {
             projectId: match.project.id,
             title,
             model,
-            tags: ["agent-message"],
+            tags: [BRIDGE_TAG],
           },
         );
         conversationId = created.conversation?.id ?? "";
@@ -566,7 +623,7 @@ export async function sidecar(): Promise<void> {
             projectId: match.project.id,
             title,
             model,
-            tags: ["agent-message"],
+            tags: [BRIDGE_TAG],
             prompt: [{ text: wrappedPrompt }],
           },
         );
@@ -580,7 +637,9 @@ export async function sidecar(): Promise<void> {
         message,
         `Started Antigravity conversation in \`${match.project.name}\` (\`${model}\`).\n` +
           `Address: \`${address}\`\nConversation ID: \`${conversationId}\`\nTitle: ${title}\n\n` +
-          `Send follow-ups with \`agent-message send ${address} "<text>"\`.`,
+          `Send follow-ups with \`agent-message send ${address} "<text>"\`.\n` +
+          `Once its work is finished and you are sure you will not need it again, archive it: ` +
+          `\`agent-message send ${formatAddress(bridgeName, device)} "archive ${address}"\`.`,
       );
     } catch (error) {
       await reply(
