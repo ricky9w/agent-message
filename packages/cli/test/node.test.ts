@@ -301,6 +301,49 @@ test("an end reported while attached takes effect when the channel closes", () =
   expect(names()).toEqual(["bob"]);
 });
 
+test("a hook that arrives after the end of its session does not bring it back or take its messages", async () => {
+  const caller = { harness: "claude", session: "s1", cwd: "/work/app" };
+  const { name } = node.register(claude("s1", { process: start(1) }));
+  await node.send({ as: "alice" }, name, "for later");
+  node.end("claude", "s1");
+  expect(() => node.take(caller, "active")).toThrow("has ended");
+  expect(names()).toEqual(["alice"]);
+  await expect(node.send({ as: "alice" }, name, "hello")).rejects.toThrow("has ended");
+
+  // Resumed, it has its messages.
+  expect(node.register(claude("s1", { process: start(2) })).name).toBe(name);
+  expect(node.take(caller, "active").map((message) => message.body)).toEqual(["for later"]);
+  expect(names()).toContain(name);
+});
+
+test("a hook of a session that its process has left does not list that session again", () => {
+  const { name } = node.register(claude("s1", { process: start(1) }));
+  node.end("claude", "s1");
+  node.register(claude("s2", { process: running.get(1) }));
+  expect(() => node.take({ harness: "claude", session: "s1", cwd: "/work/app" }, "ending")).toThrow("has ended");
+  expect(node.peers().peers).toHaveLength(1);
+  expect(names()).not.toContain(name);
+});
+
+test("a command that outlives its session sends in its name without bringing it back", async () => {
+  const { name } = node.register(claude("s1"));
+  node.register(claude("s2", { name: "bob" }));
+  node.end("claude", "s1");
+  await node.send({ harness: "claude", session: "s1", cwd: "/work/app" }, "bob", "done");
+  expect(node.take({ as: "bob" })[0]).toMatchObject({ from: `${name}@mac`, body: "done" });
+  expect(names()).toEqual(["bob"]);
+});
+
+test("an ended session whose channel attaches again collects its messages", async () => {
+  const bob = attach("s1", 10, "bob");
+  node.end("claude", "s1");
+  await node.send({ as: "alice" }, "bob", "hello");
+  expect(() => node.take({ harness: "claude", session: "s1" })).toThrow("has ended");
+  bob.detach();
+  expect(attach("s1", 10).agent.name).toBe("bob");
+  expect(node.take({ harness: "claude", session: "s1" })).toHaveLength(1);
+});
+
 test("a session ends with its harness process, also if the process id was reused", async () => {
   const killed = node.register(claude("killed", { process: start(1) }));
   const reused = node.register(claude("reused", { process: start(2) }));

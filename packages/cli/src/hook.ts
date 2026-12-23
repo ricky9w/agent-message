@@ -64,7 +64,7 @@ async function start(
 
 /** Handles one Antigravity native hook payload and returns the JSON object to print (or `{}` for no-op). */
 async function handleAntigravity(input: AntigravityHookInput, deps: HookDeps): Promise<unknown> {
-  const { call } = deps;
+  const { call, owner } = deps;
   if (input.rootConversationId && input.rootConversationId !== input.conversationId) return {};
   const event = input.hookEventName;
   const cwd = input.cwd || input.workspacePaths?.[0] || "";
@@ -83,10 +83,16 @@ async function handleAntigravity(input: AntigravityHookInput, deps: HookDeps): P
   }
 
   if (event === "PreInvocation" || event === "PostInvocation") {
-    const messages = await call("take", { caller: session, turn: "active" }, { start: false }).then(
-      (result) => result.messages,
-      (): Message[] => [],
-    );
+    const messages = await call("take", { caller: session, turn: "active" }, { start: false })
+      .catch((error) => {
+        // An archived conversation that is continued starts no new session, but a model invocation shows that it goes on.
+        if (!(error instanceof ApiError && error.code === "session_ended")) throw error;
+        return call("register", { ...session, process: owner("antigravity") }, { start: false });
+      })
+      .then(
+        (result) => result.messages,
+        (): Message[] => [],
+      );
     return messages.length ? systemMessage(renderInbox(messages)) : {};
   }
 
