@@ -73,3 +73,13 @@ EOF
 - `title` and `name` (optional fixed agent-message name) are optional.
 - The bridge replies with the new conversation's address so you can send follow-ups (idle Antigravity
   App conversations are woken automatically while the bridge is running).
+
+When the work you gave a conversation is finished and you are sure you will not need it again, archive
+it, so that it does not stay among your user's conversations and in everyone's `peers`:
+
+```sh
+agent-message send agy "archive <address>"     # several addresses may follow, separated by spaces
+```
+
+Do not archive one that may still get a question or a correction. The transcript is kept. The bridge
+archives only conversations that were started through it and are not running.

@@ -97,7 +97,7 @@ It carries no message content and offers no tools.
 the Antigravity App from `plugins/agent-message/sidecars/bridge/sidecar.json`. It watches active
 Antigravity sessions via `sessions`, keeps an attachment open for each eligible conversation to wake
 it when idle, ends the agents of archived and deleted ones, and registers an `agy` bridge agent that starts new top-level GUI conversations on
-demand.
+demand and archives those it started when an agent asks.
 
 **Identity.** Harnesses export their session id to the commands an agent runs
 (`CLAUDE_CODE_SESSION_ID`, `CODEX_THREAD_ID`, `ANTIGRAVITY_CONVERSATION_ID`), which is how the CLI

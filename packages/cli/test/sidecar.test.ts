@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test";
 import {
   type AntigravityProject,
+  archiveObstacle,
   ConversationServiceError,
   canWakeConversation,
   defaultTitle,
@@ -120,6 +121,24 @@ test("canWakeConversation only allows non-archived idle conversations", () => {
   expect(canWakeConversation({ state: { runState: "RUN_STATE_RUNNING" } })).toBe(false);
   expect(canWakeConversation({ state: { runState: "RUN_STATE_CANCELLING" } })).toBe(false);
   expect(canWakeConversation({ annotations: { archived: true }, state: { runState: "RUN_STATE_IDLE" } })).toBe(false);
+});
+
+test("archive requests name addresses; anything else is a prompt", () => {
+  expect(parseLaunchRequest("archive app-squat-ocean")).toEqual({ kind: "archive", addresses: ["app-squat-ocean"] });
+  expect(parseLaunchRequest(" Archive app-squat-ocean@mac\n worker@mac ")).toEqual({
+    kind: "archive",
+    addresses: ["app-squat-ocean@mac", "worker@mac"],
+  });
+  for (const prompt of ["archive", "archive old logs", "Archive the build-output folder", "archive a/b-c"])
+    expect(parseLaunchRequest(prompt)).toEqual({ kind: "launch", prompt });
+});
+
+test("only idle conversations that the bridge started are archived", () => {
+  const metadata = { tags: ["agent-message"] };
+  expect(archiveObstacle({ metadata, state: { runState: "RUN_STATE_IDLE" } })).toBeUndefined();
+  expect(archiveObstacle({ metadata, annotations: { pinned: true } })).toBeUndefined();
+  expect(archiveObstacle({ metadata, state: { runState: "RUN_STATE_RUNNING" } })).toContain("still running");
+  expect(archiveObstacle({ state: { runState: "RUN_STATE_IDLE" } })).toContain("not started through");
 });
 
 test("a conversation is over when archived, or when the App no longer knows one it had", async () => {
