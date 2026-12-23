@@ -59,7 +59,7 @@ type ListConversationsResponse = {
   nextPageToken?: string;
 };
 
-class ConversationServiceError extends Error {
+export class ConversationServiceError extends Error {
   constructor(
     readonly status: number,
     message: string,
@@ -67,6 +67,9 @@ class ConversationServiceError extends Error {
     super(message);
   }
 }
+
+const isNotFound = (error: unknown): boolean =>
+  error instanceof ConversationServiceError && (error.status === 404 || error.message.includes('"not_found"'));
 
 const stripTrailingSlash = (path: string) => (path.length > 1 ? path.replace(/\/+$/, "") : path);
 
@@ -289,6 +292,22 @@ export function isAttachEligible(
   return now - updated <= maxIdleMs;
 }
 
+/**
+ * Whether a conversation is over: archived, or deleted. One that the App does not know counts as deleted only if it
+ * was seen there before (`known`), because conversations of the Antigravity CLI are registered the same way.
+ */
+export async function isConversationOver(
+  get: () => Promise<Pick<ConversationSummary, "annotations">>,
+  known: boolean,
+): Promise<boolean> {
+  try {
+    return Boolean((await get()).annotations?.archived);
+  } catch (error) {
+    if (isNotFound(error)) return known;
+    throw error;
+  }
+}
+
 /** Whether a conversation fetched right before waking may be nudged with `agentapi send-message`. */
 export function canWakeConversation(conversation: ConversationSummary): boolean {
   if (conversation.annotations?.archived) return false;
@@ -391,6 +410,17 @@ export async function sidecar(): Promise<void> {
 
   const attached = new Map<string, AbortController>();
   const lastWakeAt = new Map<string, number>();
+  /** Registered conversations found not to be in the App's list for a reason other than being over. */
+  const unlisted = new Set<string>();
+
+  const getConversation = (conversationId: string) =>
+    callConversationService<ConversationSummary>(lsAddress, csrfToken, "GetConversation", { conversationId });
+
+  /** Stops waking a conversation that is over and takes its agent off the list of peers. */
+  const endConversation = async (conversationId: string) => {
+    attached.get(conversationId)?.abort();
+    await rpc("end", { harness: TARGET_HARNESS, session: conversationId });
+  };
 
   const attachConversation = (conversationId: string, cwd: string) => {
     if (attached.has(conversationId) || shutdown.signal.aborted) return;
@@ -414,14 +444,9 @@ export async function sidecar(): Promise<void> {
                 try {
                   // Gate on live conversation state: agentapi send-message wakes archived threads silently
                   // and returns exit 0 for deleted UUIDs.
-                  const current = await callConversationService<ConversationSummary>(
-                    lsAddress,
-                    csrfToken,
-                    "GetConversation",
-                    { conversationId },
-                  );
+                  const current = await getConversation(conversationId);
                   if (current.annotations?.archived) {
-                    controller.abort();
+                    await endConversation(conversationId);
                     return;
                   }
                   if (!canWakeConversation(current)) {
@@ -436,11 +461,8 @@ export async function sidecar(): Promise<void> {
                   ]);
                 } catch (error) {
                   lastWakeAt.delete(conversationId);
-                  if (
-                    error instanceof ConversationServiceError &&
-                    (error.status === 404 || error.message.includes('"not_found"'))
-                  ) {
-                    controller.abort();
+                  if (isNotFound(error)) {
+                    await endConversation(conversationId);
                     return;
                   }
                   console.error(
@@ -588,11 +610,21 @@ export async function sidecar(): Promise<void> {
         rpc("sessions", { harness: TARGET_HARNESS }),
         listActiveAppConversationIds(lsAddress, csrfToken, maxIdleMs),
       ]);
-      for (const session of sessions) {
-        if (appIds.has(session.session)) attachConversation(session.session, session.cwd);
-      }
-      for (const [conversationId, controller] of attached) {
-        if (!appIds.has(conversationId)) controller.abort();
+      for (const { session: conversationId, cwd } of sessions) {
+        if (appIds.has(conversationId)) {
+          unlisted.delete(conversationId);
+          attachConversation(conversationId, cwd);
+          continue;
+        }
+        // The list leaves out more than what is over, so ask about the conversation itself, once.
+        if (unlisted.has(conversationId)) continue;
+        const known = attached.has(conversationId);
+        if (await isConversationOver(() => getConversation(conversationId), known)) {
+          await endConversation(conversationId);
+        } else {
+          unlisted.add(conversationId);
+          attached.get(conversationId)?.abort();
+        }
       }
     } catch (error) {
       if (!shutdown.signal.aborted) {

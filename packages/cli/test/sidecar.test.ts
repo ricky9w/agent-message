@@ -1,11 +1,13 @@
 import { expect, test } from "bun:test";
 import {
   type AntigravityProject,
+  ConversationServiceError,
   canWakeConversation,
   defaultTitle,
   extractFolders,
   formatProjects,
   isAttachEligible,
+  isConversationOver,
   parseLaunchRequest,
   resolveModel,
   resolveProject,
@@ -118,4 +120,16 @@ test("canWakeConversation only allows non-archived idle conversations", () => {
   expect(canWakeConversation({ state: { runState: "RUN_STATE_RUNNING" } })).toBe(false);
   expect(canWakeConversation({ state: { runState: "RUN_STATE_CANCELLING" } })).toBe(false);
   expect(canWakeConversation({ annotations: { archived: true }, state: { runState: "RUN_STATE_IDLE" } })).toBe(false);
+});
+
+test("a conversation is over when archived, or when the App no longer knows one it had", async () => {
+  const over = (get: () => Promise<{ annotations?: { archived?: boolean } }>, known: boolean) =>
+    isConversationOver(get, known);
+  const missing = () => Promise.reject(new ConversationServiceError(404, "not found"));
+  expect(await over(async () => ({ annotations: { archived: true } }), false)).toBe(true);
+  expect(await over(async () => ({}), true)).toBe(false);
+  expect(await over(missing, true)).toBe(true);
+  // Never seen in the App: a conversation of the CLI, which registers the same way.
+  expect(await over(missing, false)).toBe(false);
+  await expect(over(() => Promise.reject(new ConversationServiceError(500, "busy")), true)).rejects.toThrow("busy");
 });

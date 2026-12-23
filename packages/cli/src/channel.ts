@@ -1,3 +1,4 @@
+import { ApiError } from "./api.ts";
 import { attach } from "./client.ts";
 import { reconnectDelay, STABLE_MS } from "./reconnect.ts";
 import { CHANNEL_INSTRUCTIONS, renderWake } from "./render.ts";
@@ -25,6 +26,7 @@ function channelEnabled(): boolean {
 
 /** Stays attached to the node for as long as `signal` allows, waking the session when messages arrive. */
 async function stayAttached(session: string, signal: AbortSignal): Promise<void> {
+  let name = process.env.AGENT_MESSAGE_NAME;
   for (let attempt = 0; !signal.aborted; attempt++) {
     const attachedAt = Date.now();
     try {
@@ -32,7 +34,7 @@ async function stayAttached(session: string, signal: AbortSignal): Promise<void>
         harness: "claude",
         session,
         cwd: process.cwd(),
-        name: process.env.AGENT_MESSAGE_NAME,
+        name,
         pid: process.ppid,
       };
       for await (const event of attach(self, signal)) {
@@ -41,6 +43,11 @@ async function stayAttached(session: string, signal: AbortSignal): Promise<void>
           write({ method: "notifications/claude/channel", params: { content: renderWake(event.pending) } });
       }
     } catch (error) {
+      if (name && error instanceof ApiError && error.code === "name_taken") {
+        // Inherited from the session that started this one, which holds it. Go by an automatic name instead.
+        name = undefined;
+        continue;
+      }
       if (!signal.aborted) console.error(`agent-message: ${error instanceof Error ? error.message : error}`);
     }
     // Only a connection that held for a while resets the backoff, so a flapping one cannot spin.

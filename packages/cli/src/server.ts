@@ -9,6 +9,7 @@ import { version } from "./version.ts";
 
 const KEEPALIVE_MS = 20_000;
 const PRUNE_INTERVAL_MS = 60 * 60 * 1000;
+const REAP_INTERVAL_MS = 60 * 1000;
 
 type Handlers = { [K in Op]: (params: Api[K]["params"]) => Api[K]["result"] | Promise<Api[K]["result"]> };
 
@@ -25,10 +26,10 @@ export async function runNode(): Promise<void> {
   const node = new Node(store, await loadIdentity(identityPath));
   await node.network.start();
   node.prune();
-  const pruning = setInterval(() => node.prune(), PRUNE_INTERVAL_MS);
+  const timers = [setInterval(() => node.prune(), PRUNE_INTERVAL_MS), setInterval(() => node.reap(), REAP_INTERVAL_MS)];
 
   const stop = () => {
-    clearInterval(pruning);
+    for (const timer of timers) clearInterval(timer);
     node.close();
     void server.stop(true);
     store.close();

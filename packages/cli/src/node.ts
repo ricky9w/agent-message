@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { basename } from "node:path";
 import {
   type AgentInfo,
@@ -9,9 +10,11 @@ import {
   parseAddress,
   toName,
 } from "@agent-message/protocol";
-import { type Api, ApiError, type AttachEvent, type Caller, type Peer, type Session } from "./api.ts";
+import { type Api, ApiError, type AttachEvent, type Caller, type Peer, type ProcessRef, type Session } from "./api.ts";
 import { Network } from "./network.ts";
+import { isRunning, listProcesses } from "./processes.ts";
 import type { Agent, Store } from "./store.ts";
+import { WORDS } from "./words.ts";
 
 /** Agents that neither ended nor registered within this window are still listed as peers. */
 const LISTED_MS = 7 * 24 * 60 * 60 * 1000;
@@ -24,7 +27,7 @@ const BUSY_MS = 10 * 60 * 1000;
 
 /** A live connection to a harness session, through which the session can be woken. */
 export type Attachment = {
-  /** Process id of the harness, used to recognise hooks that run under the same process. */
+  /** Process id of the harness, used to recognise hooks of the same process. 0 if it serves many sessions. */
   pid: number;
   send(event: AttachEvent): void;
   close(): void;
@@ -39,12 +42,15 @@ export class Node {
   private readonly attachments = new Map<string, Attachment>();
   /** Until when each agent is assumed to be mid-turn, and so will collect messages by itself. */
   private readonly busyUntil = new Map<string, number>();
+  /** Attached agents whose session was reported as ended. The report takes effect when the attachment closes. */
+  private readonly ending = new Set<string>();
   readonly network: Network;
 
   constructor(
     private readonly store: Store,
     identity: Identity,
     private readonly now: () => number = Date.now,
+    private readonly processes: () => ReadonlyMap<number, ProcessRef> = listProcesses,
   ) {
     this.network = new Network(
       store,
@@ -60,25 +66,29 @@ export class Node {
 
   /**
    * Records that a harness session exists and returns its agent. A session keeps its name for life;
-   * a new session may ask for a name, taking it over unless a live session holds it.
+   * a new session may ask for a name, which it gets unless an open session holds it.
    */
-  register({ harness, session, cwd, name, ancestors }: Session & { ancestors?: number[] }): Agent {
+  register({ harness, session, cwd, name, process }: Session & { process?: ProcessRef }): Agent {
     let agent = this.store.agentBySession(harness, session);
-    // A hook running under a harness process that already has a channel: the process moved to this session.
-    const channel = [...this.attachments].find(
-      ([existing, attachment]) =>
-        attachment.pid > 0 && ancestors?.includes(attachment.pid) && this.store.agent(existing)?.harness === harness,
-    );
+    // A harness process that already has a channel reports another session: it moved on to that one.
+    const channel =
+      process &&
+      [...this.attachments].find(
+        ([existing, attachment]) => attachment.pid === process.pid && this.store.agent(existing)?.harness === harness,
+      );
     if (channel && channel[0] !== agent?.name) {
       const [previous, attachment] = channel;
       this.attachments.delete(previous);
-      if (agent) this.store.deleteAgentIfUnused(previous);
+      this.ending.delete(previous);
+      this.busyUntil.delete(previous);
+      if (agent) this.finish(previous);
       else agent = this.store.agent(previous);
       if (agent) this.attachments.set(agent.name, attachment);
-      this.busyUntil.delete(previous);
     }
 
     const now = this.now();
+    // What is known about the process holds until the session ends; one that comes back may run in another.
+    const owner = process ?? (agent?.open ? agent.process : undefined);
     const next: Agent = {
       name: agent?.name ?? this.pickName(harness, session, cwd, name),
       harness,
@@ -86,19 +96,42 @@ export class Node {
       cwd,
       open: true,
       seenAt: now,
+      ...(owner ? { process: owner } : {}),
     };
+    this.ending.delete(next.name);
+    const moved = owner?.pid !== agent?.process?.pid || owner?.startedAt !== agent?.process?.startedAt;
     const changed = !agent || agent.session !== session || agent.cwd !== cwd || !agent.open;
-    if (changed || now - agent!.seenAt > SEEN_REFRESH_MS) this.store.saveAgent(next);
+    if (changed || moved || now - agent!.seenAt > SEEN_REFRESH_MS) this.store.saveAgent(next);
     if (changed) this.network.announce();
     return next;
   }
 
-  /** Marks a session as ended. A session with a live channel is left alone: the process is evidently still there. */
+  /**
+   * Marks a session as ended. While it has a channel this waits for the channel to close: the harness process
+   * may be moving on to another session, which then takes over the name together with the channel.
+   */
   end(harness: string, session: string): void {
     const agent = this.store.agentBySession(harness, session);
-    if (!agent || this.attachments.has(agent.name)) return;
-    if (!this.store.deleteAgentIfUnused(agent.name)) this.store.saveAgent({ ...agent, open: false });
-    this.network.announce();
+    if (!agent) return;
+    if (this.attachments.has(agent.name)) this.ending.add(agent.name);
+    else {
+      this.finish(agent.name);
+      this.network.announce();
+    }
+  }
+
+  /** Ends the sessions whose harness process is gone, for harnesses that were killed or do not report an end. */
+  reap(): void {
+    const candidates = this.store
+      .agents()
+      .filter((agent) => agent.open && agent.process && !this.attachments.has(agent.name));
+    if (!candidates.length) return;
+    const processes = this.processes();
+    // An empty list means that `ps` failed, not that nothing runs.
+    if (!processes.size) return;
+    const gone = candidates.filter((agent) => !isRunning(agent.process!, processes));
+    for (const agent of gone) this.finish(agent.name);
+    if (gone.length) this.network.announce();
   }
 
   /** Connects a wake-up channel to a session, replacing any earlier one. Returns the agent and a function that detaches. */
@@ -118,6 +151,7 @@ export class Node {
         for (const [name, current] of this.attachments) {
           if (current !== attachment) continue;
           this.attachments.delete(name);
+          if (this.ending.delete(name)) this.finish(name);
           this.network.announce();
         }
       },
@@ -197,13 +231,9 @@ export class Node {
 
   /** Lists active local sessions for one harness, including their harness session ids. */
   sessions(harness: string): Api["sessions"]["result"] {
-    const cutoff = this.now() - LISTED_MS;
     const sessions = this.store
       .agents()
-      .filter(
-        (agent) =>
-          agent.harness === harness && (this.attachments.has(agent.name) || (agent.open && agent.seenAt > cutoff)),
-      )
+      .filter((agent) => agent.harness === harness && this.isOpen(agent))
       .map(({ name, session, cwd }) => ({ name, session, cwd, online: this.attachments.has(name) }));
     return { sessions };
   }
@@ -271,27 +301,42 @@ export class Node {
     );
   }
 
+  /** Whether the session counts as existing: attached, or neither ended nor long forgotten. */
+  private isOpen(agent: Agent): boolean {
+    return this.attachments.has(agent.name) || (agent.open && agent.seenAt > this.now() - LISTED_MS);
+  }
+
+  /** Closes an agent. It stays known if it has messages, so that the session finds them when it is resumed. */
+  private finish(name: string): void {
+    const agent = this.store.agent(name);
+    if (agent && !this.store.deleteAgentIfUnused(name)) this.store.saveAgent({ ...agent, open: false });
+  }
+
   private pickName(harness: string, session: string, cwd: string, requested?: string): string {
     if (requested !== undefined) {
       if (!isName(requested)) throw new ApiError("invalid_name", `Invalid agent name: ${requested}`);
-      if (this.attachments.has(requested))
-        throw new ApiError("name_taken", `The name "${requested}" belongs to a live session`);
+      if (this.store.agent(requested)) this.reap();
+      const holder = this.store.agent(requested);
+      if (holder && this.isOpen(holder))
+        throw new ApiError("name_taken", `The name "${requested}" belongs to another open session`);
       return requested;
     }
+    // Derived from the session, so that a session whose agent was forgotten gets the same name when it is resumed.
     const base = (toName(basename(cwd)) || harness).slice(0, 40);
-    const id = session.toLowerCase().replace(/[^a-z0-9]/g, "");
-    for (let length = Math.min(4, id.length); length > 0 && length <= id.length; length++) {
-      const name = `${base}-${id.slice(0, length)}`;
+    for (let attempt = 0; ; attempt++) {
+      const hash = createHash("sha256")
+        .update(JSON.stringify([harness, session, attempt]))
+        .digest();
+      const word = (offset: number) => WORDS[hash.readUInt32BE(offset) % WORDS.length];
+      const name = `${base}-${word(0)}-${word(4)}`;
       if (!this.store.agent(name)) return name;
     }
-    return `${base}-${crypto.randomUUID().slice(0, 8)}`;
   }
 
   private agentInfos(): AgentInfo[] {
-    const cutoff = this.now() - LISTED_MS;
     return this.store
       .agents()
-      .filter((agent) => this.attachments.has(agent.name) || (agent.open && agent.seenAt > cutoff))
+      .filter((agent) => this.isOpen(agent))
       .map(({ name, harness, cwd }) => ({ name, harness, cwd, online: this.attachments.has(name) }));
   }
 }

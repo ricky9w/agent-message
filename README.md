@@ -74,15 +74,16 @@ agy plugin install https://github.com/ricky9w/agent-message/tree/main/plugins/ag
 
 This installs the plugin into `~/.gemini/config/plugins/agent-message`, which both Antigravity App
 and `agy` CLI load. The bundled bridge sidecar runs automatically in Antigravity App while the
-plugin is enabled (no `~/.gemini/config/config.json` edit is needed). Antigravity has no
-`SessionEnd` hook, so closed sessions expire from `agent-message peers` after seven days of
-inactivity. If you use Antigravity App without the `agy` CLI, see the download fallback in
+plugin is enabled (no `~/.gemini/config/config.json` edit is needed). A
+conversation leaves `agent-message peers` when it is archived or deleted in the App, or when its `agy`
+process exits. If you use Antigravity App without the `agy` CLI, see the download fallback in
 [docs/setup.md](docs/setup.md#antigravity-app-and-cli).
 
 ## Use
 
 Start two sessions in any supported harness. Each is told its address when it starts, for example
-`api-3f2a@laptop`: a name derived from the working directory, and the device name. Ask one of them
+`api-squat-ocean@laptop`: the working directory and two words that belong to the session, and the device
+name. Ask one of them
 to message the other; the `agent-message` skill tells it how.
 
 Give a session a stable name by setting `AGENT_MESSAGE_NAME` when you launch it:
@@ -90,6 +91,9 @@ Give a session a stable name by setting `AGENT_MESSAGE_NAME` when you launch it:
 ```sh
 AGENT_MESSAGE_NAME=reviewer claude
 ```
+
+A name belongs to one open session at a time. If another one holds it, the new session gets an
+automatic name and is told so.
 
 The same commands work from a terminal, with `--as <name>` to say who you are:
 
@@ -180,4 +184,5 @@ trusted publishing, so the package carries a provenance attestation and no token
 
 ## License
 
-[MIT](LICENSE)
+[MIT](LICENSE). The words in session names come from the
+[EFF short word list](https://www.eff.org/dice), CC BY 4.0.

@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test";
 import type { Message } from "@agent-message/protocol";
+import { ApiError } from "../src/api.ts";
 import type { rpc } from "../src/client.ts";
 import { handleHook } from "../src/hook.ts";
 
@@ -30,8 +31,7 @@ test("codex/claude hook uses hookSpecificOutput and block on Stop", async () => 
   const start = await handleHook(
     "codex",
     { hook_event_name: "SessionStart", session_id: "1234", cwd: "/work/app" },
-    fn,
-    () => [42],
+    { call: fn, owner: () => ({ pid: 42, startedAt: 1 }) },
   );
   expect(start).toEqual({
     hookSpecificOutput: {
@@ -40,13 +40,17 @@ test("codex/claude hook uses hookSpecificOutput and block on Stop", async () => 
     },
   });
 
-  const stop = await handleHook("codex", { hook_event_name: "Stop", session_id: "1234", cwd: "/work/app" }, fn);
+  const stop = await handleHook(
+    "codex",
+    { hook_event_name: "Stop", session_id: "1234", cwd: "/work/app" },
+    { call: fn },
+  );
   expect(stop).toEqual({ decision: "block", reason: expect.stringContaining("hello") });
 
   const sub = await handleHook(
     "claude",
     { hook_event_name: "PostToolUse", session_id: "1234", cwd: "/work/app", agent_id: "sub-1" },
-    fn,
+    { call: fn },
   );
   expect(sub).toBeUndefined();
   expect(calls.map((c) => c.op)).toEqual(["register", "take"]);
@@ -62,8 +66,7 @@ test("antigravity SessionStart injects systemMessage and falls back to workspace
       rootConversationId: "abcd",
       workspacePaths: ["/work/repo"],
     },
-    fn,
-    () => [99],
+    { call: fn, owner: () => ({ pid: 99, startedAt: 1 }), env: { AGENT_MESSAGE_NAME: "worker" } },
   );
 
   expect(calls[0]).toEqual({
@@ -72,8 +75,8 @@ test("antigravity SessionStart injects systemMessage and falls back to workspace
       harness: "antigravity",
       session: "abcd",
       cwd: "/work/repo",
-      name: process.env.AGENT_MESSAGE_NAME,
-      ancestors: [99],
+      name: "worker",
+      process: { pid: 99, startedAt: 1 },
     },
     options: undefined,
   });
@@ -93,10 +96,10 @@ test("antigravity PreInvocation returns empty object when idle and systemMessage
   const { fn } = stub(() => ({ messages: queue }));
   const payload = { hookEventName: "PreInvocation", conversationId: "abcd", cwd: "/work/repo" };
 
-  expect(await handleHook("antigravity", payload, fn)).toEqual({});
+  expect(await handleHook("antigravity", payload, { call: fn })).toEqual({});
 
   queue = [sample];
-  expect(await handleHook("antigravity", payload, fn)).toEqual({
+  expect(await handleHook("antigravity", payload, { call: fn })).toEqual({
     injectSteps: [{ systemMessage: { systemMessage: expect.stringContaining("hello") } }],
   });
 });
@@ -108,7 +111,7 @@ test("antigravity Stop continues on NO_TOOL_CALL and ignores canceled or errored
     await handleHook(
       "antigravity",
       { hookEventName: "Stop", conversationId: "abcd", cwd: "/work/repo", terminationReason: "USER_CANCELED" },
-      fn,
+      { call: fn },
     ),
   ).toEqual({});
   expect(calls).toHaveLength(0);
@@ -117,7 +120,7 @@ test("antigravity Stop continues on NO_TOOL_CALL and ignores canceled or errored
     await handleHook(
       "antigravity",
       { hookEventName: "Stop", conversationId: "abcd", cwd: "/work/repo", terminationReason: "NO_TOOL_CALL" },
-      fn,
+      { call: fn },
     ),
   ).toEqual({ decision: "continue", reason: expect.stringContaining("hello") });
   expect(calls[0]?.params).toEqual({
@@ -131,7 +134,7 @@ test("antigravity hooks ignore subagent conversations", async () => {
   const result = await handleHook(
     "antigravity",
     { hookEventName: "PreInvocation", conversationId: "child", rootConversationId: "root", cwd: "/work/repo" },
-    fn,
+    { call: fn },
   );
   expect(result).toEqual({});
   expect(calls).toHaveLength(0);
@@ -147,27 +150,21 @@ test("inner harness hooks no-op when a different outer AGENT_MESSAGE_HARNESS is 
     await handleHook(
       "claude",
       { hook_event_name: "SessionStart", session_id: "1234", cwd: "/work/app" },
-      fn,
-      () => [42],
-      outerEnv,
+      { call: fn, env: outerEnv },
     ),
   ).toBeUndefined();
   expect(
     await handleHook(
       "codex",
       { hook_event_name: "Stop", session_id: "1234", cwd: "/work/app" },
-      fn,
-      () => [42],
-      outerEnv,
+      { call: fn, env: outerEnv },
     ),
   ).toBeUndefined();
   expect(
     await handleHook(
       "antigravity",
       { hookEventName: "SessionStart", conversationId: "abcd", cwd: "/work/repo" },
-      fn,
-      () => [42],
-      outerEnv,
+      { call: fn, env: outerEnv },
     ),
   ).toEqual({});
   expect(calls).toHaveLength(0);
@@ -176,9 +173,7 @@ test("inner harness hooks no-op when a different outer AGENT_MESSAGE_HARNESS is 
   const matching = await handleHook(
     "claude",
     { hook_event_name: "SessionStart", session_id: "1234", cwd: "/work/app" },
-    fn,
-    () => [42],
-    { AGENT_MESSAGE_HARNESS: "claude" },
+    { call: fn, owner: () => undefined, env: { AGENT_MESSAGE_HARNESS: "claude" } },
   );
   expect(matching).toEqual({
     hookSpecificOutput: {
@@ -187,4 +182,18 @@ test("inner harness hooks no-op when a different outer AGENT_MESSAGE_HARNESS is 
     },
   });
   expect(calls.map((c) => c.op)).toEqual(["register"]);
+});
+
+test("a session whose inherited name is taken gets another one and is told why", async () => {
+  const { fn, calls } = stub((_, params) => {
+    if ((params as { name?: string }).name) throw new ApiError("name_taken", "taken");
+    return { address: "app-acid-acorn@mac", messages: [] };
+  });
+  const result = await handleHook(
+    "claude",
+    { hook_event_name: "SessionStart", session_id: "1234", cwd: "/work/app" },
+    { call: fn, owner: () => undefined, env: { AGENT_MESSAGE_NAME: "reviewer" } },
+  );
+  expect(calls).toHaveLength(2);
+  expect(JSON.stringify(result)).toMatch(/app-acid-acorn@mac.*reviewer.*not available/);
 });

@@ -40,11 +40,22 @@ directory (`$AGENT_MESSAGE_HOME`, by default `~/.local/state/agent-message`). It
 database with an exclusive lock, so a second node on the same home exits immediately.
 
 **Agents.** An agent is a harness session, identified by harness name and session id, with a name
-that is unique on the device. The name is chosen once, from `AGENT_MESSAGE_NAME` or from the working
-directory, and stays with the session. A new session may request a name that a finished session
-held and thereby inherit its undelivered mail.
+that is unique on the device and stays with the session. The name comes from `AGENT_MESSAGE_NAME`, or
+is the working directory and two words picked by a hash of the harness and session id, so a session
+that was forgotten gets the same name when it is resumed. An open session never loses its name to
+another one. A new session may request a name that an ended session held and thereby inherit its
+undelivered mail.
+
+**When a session ends.** The harness says so (`end`), or the process it ran in is gone, which the node
+checks every minute. An `end` for an attached session takes effect when the attachment closes. A
+harness process that moves on to another session (`/clear`, resume) takes its attachment along, and
+the name too if the new session has none yet. The node recognises this by the process that reports the
+new session being the attached one; a harness started from within a session is another process.
+One process of the Antigravity App serves all its conversations, so it is not recorded, and the
+sidecar reports which of them are over. A session of which neither is known expires after seven days.
 
 **What is stored.** Agents, their inboxes, envelopes waiting for the relay, and the device roster.
+An agent's harness process is recorded when the session registers.
 Who is connected and which sessions are busy is kept in memory only: none of it needs to survive a
 restart, and writing it would turn every connection change into disk activity.
 
@@ -75,7 +86,7 @@ An adapter is the part that knows one harness. All three adapter entry points be
   waiting mail and return it as `additionalContext`, and at `Stop` waiting mail blocks stopping so
   the session continues with the messages. Hooks inside subagents (`agent_id` present) are ignored.
 - **Antigravity (App and CLI)** runs native protojson hooks at `SessionStart`, `PreInvocation`, and
-  `Stop` (there is no `SessionEnd`, so closed sessions expire after seven days of inactivity).
+  `Stop`. There is no `SessionEnd`.
   Subagents (`rootConversationId !== conversationId`) are ignored.
 
 **Channel** (`packages/cli/src/channel.ts`). A minimal MCP server over stdio that declares Claude
@@ -85,7 +96,7 @@ It carries no message content and offers no tools.
 **Sidecar** (`packages/cli/src/sidecar.ts`). A background process (`agent-message sidecar`) run by
 the Antigravity App from `plugins/agent-message/sidecars/bridge/sidecar.json`. It watches active
 Antigravity sessions via `sessions`, keeps an attachment open for each eligible conversation to wake
-it when idle, and registers an `agy` bridge agent that starts new top-level GUI conversations on
+it when idle, ends the agents of archived and deleted ones, and registers an `agy` bridge agent that starts new top-level GUI conversations on
 demand.
 
 **Identity.** Harnesses export their session id to the commands an agent runs
@@ -94,9 +105,8 @@ knows who is sending. An outer multi-session harness exports `AGENT_MESSAGE_HARN
 `AGENT_MESSAGE_SESSION`, which take precedence over inner harness variables, suppress inner hooks
 and channel servers, and refuse sessions the outer adapter has not registered. In-process harness
 adapters talk to `node.sock` through `@ricky9w/agent-message/client`. Claude Code's channel server
-keeps the session id it was started with while the harness process may move on to another session
-(`/clear`, resume); the node notices when a session-start hook runs under a process that already has
-a channel and moves the channel to the new session.
+keeps the session id it was started with, so only the session-start hook tells the node that the process
+has moved on to another session.
 
 ## The network
 

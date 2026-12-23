@@ -1,19 +1,38 @@
 import { beforeEach, expect, test } from "bun:test";
 import { createIdentity } from "@agent-message/protocol";
-import type { AttachEvent } from "../src/api.ts";
+import type { AttachEvent, ProcessRef } from "../src/api.ts";
 import { Node } from "../src/node.ts";
 import { Store } from "../src/store.ts";
 
 const MINUTE = 60_000;
 let now: number;
 let node: Node;
+let store: Store;
+let running: Map<number, ProcessRef>;
 
 beforeEach(async () => {
   now = 1_000_000;
-  node = new Node(new Store(":memory:"), await createIdentity("mac"), () => now);
+  // Something always runs, at least the node itself.
+  running = new Map([[9999, { pid: 9999, startedAt: 0 }]]);
+  store = new Store(":memory:");
+  node = new Node(
+    store,
+    await createIdentity("mac"),
+    () => now,
+    () => running,
+  );
 });
 
 const claude = (session: string, extra: object = {}) => ({ harness: "claude", session, cwd: "/work/app", ...extra });
+
+/** Starts a harness process and returns its reference. */
+function start(pid: number): ProcessRef {
+  const process = { pid, startedAt: now };
+  running.set(pid, process);
+  return process;
+}
+
+const names = () => node.peers().peers.map((peer) => peer.name);
 
 /** Attaches a recording channel for a session. */
 function attach(session: string, pid: number, name?: string) {
@@ -37,22 +56,44 @@ function attach(session: string, pid: number, name?: string) {
 }
 
 test("a session gets a name from its directory and keeps it", () => {
-  const agent = node.register(claude("abcd-1234"));
-  expect(agent.name).toBe("app-abcd");
-  expect(node.register(claude("abcd-1234", { cwd: "/elsewhere", name: "other" })).name).toBe("app-abcd");
-  expect(node.register(claude("abcd-9999")).name).toBe("app-abcd9");
-  expect(node.whoami({ harness: "claude", session: "abcd-1234" })).toEqual({ address: "app-abcd@mac" });
+  const { name } = node.register(claude("abcd-1234"));
+  expect(name).toMatch(/^app-[a-z]{3,5}-[a-z]{3,5}$/);
+  expect(node.register(claude("abcd-1234", { cwd: "/elsewhere", name: "other" })).name).toBe(name);
+  expect(node.whoami({ harness: "claude", session: "abcd-1234" })).toEqual({ address: `${name}@mac` });
+  // The words come from the harness and the whole session id, not from the start of it.
+  expect(node.register(claude("abcd-9999")).name).not.toBe(name);
+  expect(node.register({ harness: "codex", session: "abcd-1234", cwd: "/work/app" }).name).not.toBe(name);
 });
 
-test("a requested name is taken over from a session that is gone, but not from a live one", () => {
-  node.register(claude("s1", { name: "reviewer" }));
-  node.send({ as: "boss" }, "reviewer", "review this");
-  // A new session asks for the same name and inherits the waiting mail.
+test("a resumed session gets its name back, even if its agent was forgotten", () => {
+  const { name } = node.register(claude("s1"));
+  node.end("claude", "s1");
+  expect(store.agent(name)).toBeUndefined();
+  expect(node.register(claude("s1")).name).toBe(name);
+});
+
+test("an automatic name that is in use is replaced by another pair of words", () => {
+  const { name } = node.register(claude("s1"));
+  node.end("claude", "s1");
+  node.register(claude("other", { name }));
+  const next = node.register(claude("s1")).name;
+  expect(next).toMatch(/^app-[a-z]+-[a-z]+$/);
+  expect(next).not.toBe(name);
+});
+
+test("a requested name passes on from a session that ended, never from an open one", async () => {
+  const first = node.register(claude("s1", { name: "reviewer", process: start(10) }));
+  await node.send({ as: "boss" }, "reviewer", "review this");
+  // Open but without a channel is enough to keep the name, against any harness.
+  const codex = { harness: "codex", session: "c1", cwd: "/work/app", name: "reviewer" };
+  expect(() => node.register(claude("s2", { name: "reviewer" }))).toThrow("another open session");
+  expect(() => node.register(codex)).toThrow("another open session");
+  expect(node.register(claude("s1")).name).toBe(first.name);
+
+  // The holder's process is gone: a new session takes the name and inherits the waiting mail.
+  running.delete(10);
   node.register(claude("s2", { name: "reviewer" }));
   expect(node.take({ harness: "claude", session: "s2" }).map((message) => message.body)).toEqual(["review this"]);
-
-  attach("s2", 10);
-  expect(() => node.register(claude("s3", { name: "reviewer" }))).toThrow("live session");
   expect(() => node.register(claude("s4", { name: "Not Valid" }))).toThrow("Invalid agent name");
 });
 
@@ -141,8 +182,9 @@ test("a second channel for the same session supersedes the first, which may not 
 
 test("a channel follows its harness process to a new session", async () => {
   const channel = attach("s1", 4242, "bob");
-  // /clear: a hook under the same process reports a session the node has not seen.
-  expect(node.register(claude("s2", { ancestors: [77, 4242, 1] })).name).toBe("bob");
+  // /clear: the old session ends, and the same process reports one the node has not seen.
+  node.end("claude", "s1");
+  expect(node.register(claude("s2", { process: start(4242) })).name).toBe("bob");
   expect(node.whoami({ harness: "claude", session: "s2" })).toEqual({ address: "bob@mac" });
   await node.send({ as: "alice" }, "bob", "still here");
   expect(channel.wakes()).toBe(1);
@@ -150,10 +192,71 @@ test("a channel follows its harness process to a new session", async () => {
   // --resume: the process turns out to be an existing session; the channel moves to it and the placeholder goes.
   node.register(claude("old", { name: "veteran" }));
   const resumed = attach("startup-id", 5151);
-  expect(node.register(claude("old", { ancestors: [5151] })).name).toBe("veteran");
+  expect(node.register(claude("old", { process: start(5151) })).name).toBe("veteran");
   await node.send({ as: "alice" }, "veteran", "welcome back");
   expect(resumed.wakes()).toBe(1);
-  expect(node.peers().peers.map((peer) => peer.name)).not.toContain(resumed.agent.name);
+  expect(names()).not.toContain(resumed.agent.name);
+
+  // The end that was reported before the move does not catch up with the new session.
+  channel.detach();
+  expect(names()).toContain("bob");
+});
+
+test("a harness started by an attached session leaves that session its name and channel", async () => {
+  const parent = attach("parent", 100);
+  const child = node.register(claude("child", { process: start(200) }));
+  expect(child.name).not.toBe(parent.agent.name);
+  expect(node.register(claude("parent", { process: start(100) })).name).toBe(parent.agent.name);
+  await node.send({ as: "alice" }, parent.agent.name, "still yours");
+  expect(parent.wakes()).toBe(1);
+  node.end("claude", "child");
+  expect(names()).toEqual(expect.arrayContaining([parent.agent.name]));
+  expect(names()).not.toContain(child.name);
+});
+
+test("an end reported while attached takes effect when the channel closes", () => {
+  const bob = attach("s1", 10, "bob");
+  node.end("claude", "s1");
+  expect(names()).toEqual(["bob"]);
+  bob.detach();
+  expect(names()).toEqual([]);
+
+  // Unless the session turns out to go on.
+  const again = attach("s1", 10, "bob");
+  node.end("claude", "s1");
+  node.register(claude("s1"));
+  again.detach();
+  expect(names()).toEqual(["bob"]);
+});
+
+test("a session ends with its harness process, also if the process id was reused", async () => {
+  const killed = node.register(claude("killed", { process: start(1) }));
+  const reused = node.register(claude("reused", { process: start(2) }));
+  const alive = node.register(claude("alive", { process: start(3) }));
+  const unknown = node.register(claude("unknown"));
+  const attached = attach("attached", 4);
+  node.register(claude("attached", { process: start(4) }));
+  await node.send({ as: "alice" }, killed.name, "for later");
+
+  running.delete(1);
+  running.delete(4);
+  now += MINUTE;
+  start(2);
+  node.reap();
+  expect(names().sort()).toEqual(["alice", alive.name, attached.agent.name, unknown.name].sort());
+
+  // Resumed in another process, it has its name and its mail again, and is not ended for the old process.
+  expect(node.register(claude("killed", { process: start(5) })).name).toBe(killed.name);
+  node.reap();
+  expect(node.take({ harness: "claude", session: "killed" }).map((message) => message.body)).toEqual(["for later"]);
+  expect(names()).not.toContain(reused.name);
+});
+
+test("nothing ends when the process list cannot be read", () => {
+  const { name } = node.register(claude("s1", { process: start(1) }));
+  running.clear();
+  node.reap();
+  expect(names()).toEqual([name]);
 });
 
 test("peers lists open and attached sessions only", () => {
@@ -164,8 +267,6 @@ test("peers lists open and attached sessions only", () => {
   node.end("claude", "s2");
   node.end("claude", "s3");
   const live = attach("s4", 10, "live");
-  // An attached session is evidently alive whatever its hooks said.
-  node.end("claude", "s4");
   expect(node.peers().peers.map((peer) => `${peer.address} ${peer.online}`)).toEqual([
     "alice@mac false",
     "kept@mac false",
@@ -249,8 +350,8 @@ test("an attachment is never migrated across different harnesses or pid 0", asyn
     { harness: "host-app", session: "main-1", cwd: "/work", name: "host-app" },
     { pid: 4242, send: (event) => void events.push(event), close: () => {} },
   );
-  // An inner Claude session whose ancestor chain includes the host PID does not hijack host-app's attachment.
-  const inner = node.register(claude("inner-1", { ancestors: [4242, 1] }));
+  // Not even a Claude session that reports the host's own process takes over host-app's attachment.
+  const inner = node.register(claude("inner-1", { process: start(4242) }));
   expect(inner.name).not.toBe("host-app");
   await node.send({ as: "alice" }, "host-app", "still attached");
   expect(events.at(-1)).toEqual({ type: "wake", pending: 1 });

@@ -41,7 +41,7 @@ for a fault in the node. The operations and their types are the `Api` type in `a
 | ----------- | ------------------------------------------------------------------------------------ |
 | `ping`      | Version, process id and device name of the node.                                     |
 | `register`  | A harness session started or resumed. Returns its address and any waiting messages.  |
-| `end`       | A harness session ended.                                                             |
+| `end`       | A harness session ended. Applies once the session is no longer attached.             |
 | `whoami`    | The caller's address.                                                                |
 | `send`      | Send a message. The result says whether the recipient is `live`, `idle` or `remote`. |
 | `take`      | Return the caller's waiting messages and mark them delivered.                        |
@@ -58,6 +58,11 @@ yet known is registered on the spot, unless `managed: true` is set (which the CL
 registered only by its harness adapter (`register` or `POST /attach`); an unregistered or ended
 managed session is refused instead of registered, and may carry `as` only when `as` names that
 session's own agent.
+
+`register` may carry `process`, the process id and start time of the harness process, if that process runs
+only this session. The session ends when the process does, and an attachment of the same process moves
+to this session. A session without a name yet may ask for one with `name`; `register` and `/attach` refuse
+it with `name_taken` while another open session holds it.
 
 `take` may carry `turn`: `"active"` from a hook that runs while the session is working, `"ending"`
 from one that runs as it is about to stop. The node uses it to decide whether the session needs to

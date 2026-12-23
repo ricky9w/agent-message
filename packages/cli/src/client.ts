@@ -108,7 +108,11 @@ export function createClient(options: ClientOptions = {}): Client {
 
   async function* clientAttach(session: Session & { pid: number }, signal: AbortSignal): AsyncGenerator<AttachEvent> {
     const response = await connect("/attach", session, true, signal);
-    if (!response.ok || !response.body) throw new Error(`Attach failed: ${await response.text()}`);
+    if (!response.ok) {
+      const { error } = (await response.json()) as { error: { code: string; message: string } };
+      throw new ApiError(error.code, error.message);
+    }
+    if (!response.body) throw new Error("Attach failed: the node sent no stream");
     const decoder = new TextDecoder();
     let buffer = "";
     for await (const chunk of response.body) {
