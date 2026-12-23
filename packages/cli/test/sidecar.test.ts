@@ -141,14 +141,10 @@ test("only idle conversations that the bridge started are archived", () => {
   expect(archiveObstacle({ state: { runState: "RUN_STATE_IDLE" } })).toContain("not started through");
 });
 
-test("a conversation is over when archived, or when the App no longer knows one it had", async () => {
-  const over = (get: () => Promise<{ annotations?: { archived?: boolean } }>, known: boolean) =>
-    isConversationOver(get, known);
-  const missing = () => Promise.reject(new ConversationServiceError(404, "not found"));
-  expect(await over(async () => ({ annotations: { archived: true } }), false)).toBe(true);
-  expect(await over(async () => ({}), true)).toBe(false);
-  expect(await over(missing, true)).toBe(true);
-  // Never seen in the App: a conversation of the CLI, which registers the same way.
-  expect(await over(missing, false)).toBe(false);
-  await expect(over(() => Promise.reject(new ConversationServiceError(500, "busy")), true)).rejects.toThrow("busy");
+test("a conversation is over when it was archived or deleted", async () => {
+  const fail = (status: number) => () => Promise.reject(new ConversationServiceError(status, "failed"));
+  expect(await isConversationOver(async () => ({ annotations: { archived: true } }))).toBe(true);
+  expect(await isConversationOver(async () => ({}))).toBe(false);
+  expect(await isConversationOver(fail(404))).toBe(true);
+  await expect(isConversationOver(fail(500))).rejects.toThrow("failed");
 });

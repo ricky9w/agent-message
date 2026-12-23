@@ -52,9 +52,10 @@ harness process that moves on to another session (`/clear`, resume) takes its at
 the name too if the new session has none yet. The node recognises this by the process that reports the
 new session; a harness started from within a session is another process. An adapter that reconnects is
 attached to the session its process runs now.
-The Antigravity App and the Codex app server serve many sessions with one process, so those processes
-are not recorded. The sidecar reports which App conversations are over. A session whose process is not
-known expires seven days after it last registered.
+Servers such as `agy acp` and the Codex app server hold several sessions, which end only with the
+server. The conversations of the Antigravity App outlive its process, so that process is not recorded;
+the sidecar reports which of them are over. A session whose process is not known expires seven days
+after it last registered.
 
 **What is stored.** Agents, their inboxes, envelopes waiting for the relay, and the device roster.
 An agent's harness process is recorded when the session registers.

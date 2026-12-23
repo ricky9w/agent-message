@@ -16,6 +16,7 @@ import {
   ApiError,
   type AttachEvent,
   type Caller,
+  type HarnessProcess,
   type Peer,
   type ProcessRef,
   type Session,
@@ -82,10 +83,10 @@ export class Node {
    * Records that a harness session exists and returns its agent. A session keeps its name for life;
    * a new session may ask for a name, which it gets unless an open session holds it.
    */
-  register({ harness, session, cwd, name, process }: Session & { process?: ProcessRef }): Agent {
+  register({ harness, session, cwd, name, process }: Session & { process?: HarnessProcess }): Agent {
     let agent = this.store.agentBySession(harness, session);
     // A harness process that had another session moved on to this one, and takes its channel along.
-    const previous = process && this.agentOfProcess(harness, process);
+    const previous = process && !process.shared ? this.agentOfProcess(harness, process) : undefined;
     if (previous && previous.name !== agent?.name) {
       const attachment = this.attachments.get(previous.name);
       this.attachments.delete(previous.name);
@@ -98,7 +99,11 @@ export class Node {
 
     const now = this.now();
     // What is known about the process holds until the session ends; one that comes back may run in another.
-    const owner = process ?? (agent?.open ? agent.process : undefined);
+    const owner = process
+      ? { pid: process.pid, startedAt: process.startedAt }
+      : agent?.open
+        ? agent.process
+        : undefined;
     const next: Agent = {
       name: agent?.name ?? this.pickName(harness, session, cwd, name),
       harness,
@@ -148,7 +153,10 @@ export class Node {
   attach(session: Session, attachment: Attachment): { agent: Agent; detach: () => void } {
     // An adapter that reconnects may still name the session its harness process was started with.
     const current = attachment.pid ? this.agentOfPid(session.harness, attachment.pid) : undefined;
-    const agent = current ?? this.register(session);
+    // Being attached is no activity of the session: after a restart of the node, all adapters come back at once.
+    const known = current ?? this.store.agentBySession(session.harness, session.session);
+    const agent = known?.open ? known : this.register(session);
+    this.ending.delete(agent.name);
     const previous = this.attachments.get(agent.name);
     previous?.send({ type: "superseded" });
     previous?.close();
@@ -268,7 +276,13 @@ export class Node {
     const sessions = this.store
       .agents()
       .filter((agent) => agent.harness === harness && this.isOpen(agent))
-      .map(({ name, session, cwd }) => ({ name, session, cwd, online: this.attachments.has(name) }));
+      .map(({ name, session, cwd, process }) => ({
+        name,
+        session,
+        cwd,
+        online: this.attachments.has(name),
+        ...(process ? { process } : {}),
+      }));
     return { sessions };
   }
 

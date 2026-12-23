@@ -1,5 +1,5 @@
 import type { Message } from "@agent-message/protocol";
-import { ApiError, type ProcessRef } from "./api.ts";
+import { ApiError, type HarnessProcess } from "./api.ts";
 import { rpc } from "./client.ts";
 import { owningProcess } from "./processes.ts";
 import { renderInbox, renderIntro } from "./render.ts";
@@ -28,7 +28,7 @@ type AntigravityHookInput = {
 export type HookDeps = {
   call: typeof rpc;
   /** The harness process this hook belongs to. */
-  owner: (harness: string) => ProcessRef | undefined;
+  owner: (harness: string) => HarnessProcess | undefined;
   env: NodeJS.ProcessEnv;
 };
 

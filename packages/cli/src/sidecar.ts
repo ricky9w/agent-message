@@ -309,18 +309,14 @@ export function isAttachEligible(
   return now - updated <= maxIdleMs;
 }
 
-/**
- * Whether a conversation is over: archived, or deleted. One that the App does not know counts as deleted only if it
- * was seen there before (`known`), because conversations of the Antigravity CLI are registered the same way.
- */
+/** Whether a conversation of the App is over: archived, or deleted. */
 export async function isConversationOver(
   get: () => Promise<Pick<ConversationSummary, "annotations">>,
-  known: boolean,
 ): Promise<boolean> {
   try {
     return Boolean((await get()).annotations?.archived);
   } catch (error) {
-    if (isNotFound(error)) return known;
+    if (isNotFound(error)) return true;
     throw error;
   }
 }
@@ -669,7 +665,9 @@ export async function sidecar(): Promise<void> {
         rpc("sessions", { harness: TARGET_HARNESS }),
         listActiveAppConversationIds(lsAddress, csrfToken, maxIdleMs),
       ]);
-      for (const { session: conversationId, cwd } of sessions) {
+      for (const { session: conversationId, cwd, process } of sessions) {
+        // Conversations of the Antigravity CLI run in a process of their own; the App knows nothing about them.
+        if (process) continue;
         if (appIds.has(conversationId)) {
           unlisted.delete(conversationId);
           attachConversation(conversationId, cwd);
@@ -678,7 +676,7 @@ export async function sidecar(): Promise<void> {
         // The list leaves out more than what is over, so ask about the conversation itself, once.
         if (unlisted.has(conversationId)) continue;
         try {
-          if (await isConversationOver(() => getConversation(conversationId), attached.has(conversationId))) {
+          if (await isConversationOver(() => getConversation(conversationId))) {
             await endConversation(conversationId);
           } else {
             unlisted.add(conversationId);
