@@ -24,4 +24,6 @@ export type AgentInfo = {
   cwd: string;
   /** Whether a live session is attached and messages are pushed to it. */
   online: boolean;
+  /** When the session was last known to do something, in milliseconds since the Unix epoch. Not kept up to date. */
+  activeAt?: number;
 };

@@ -10,7 +10,16 @@ import {
   parseAddress,
   toName,
 } from "@agent-message/protocol";
-import { type Api, ApiError, type AttachEvent, type Caller, type Peer, type ProcessRef, type Session } from "./api.ts";
+import {
+  type AgentState,
+  type Api,
+  ApiError,
+  type AttachEvent,
+  type Caller,
+  type Peer,
+  type ProcessRef,
+  type Session,
+} from "./api.ts";
 import { Network } from "./network.ts";
 import { isRunning, listProcesses } from "./processes.ts";
 import type { Agent, Store } from "./store.ts";
@@ -24,6 +33,9 @@ const SEEN_REFRESH_MS = 10 * 60 * 1000;
 
 /** How long after its last sign of activity a session is still assumed to be mid-turn. */
 const BUSY_MS = 10 * 60 * 1000;
+
+/** How many other sessions an error suggests when the recipient is not awake. */
+const SUGGESTIONS = 5;
 
 /** A live connection to a harness session, through which the session can be woken. */
 export type Attachment = {
@@ -42,6 +54,8 @@ export class Node {
   private readonly attachments = new Map<string, Attachment>();
   /** Until when each agent is assumed to be mid-turn, and so will collect messages by itself. */
   private readonly busyUntil = new Map<string, number>();
+  /** When each agent last showed activity since the node started. Older activity is in `seenAt`. */
+  private readonly activeAt = new Map<string, number>();
   /** Attached agents whose session was reported as ended. The report takes effect when the attachment closes. */
   private readonly ending = new Set<string>();
   readonly network: Network;
@@ -162,8 +176,15 @@ export class Node {
     return { address: formatAddress(this.resolve(caller).name, this.device) };
   }
 
-  async send(caller: Caller, to: string, body: string, replyTo?: string): Promise<Api["send"]["result"]> {
+  /** Sends a message. With `awake`, a recipient that is known to be idle is refused instead of getting it some day. */
+  async send(
+    caller: Caller,
+    to: string,
+    body: string,
+    { replyTo, awake }: Pick<Api["send"]["params"], "replyTo" | "awake"> = {},
+  ): Promise<Api["send"]["result"]> {
     const sender = this.resolve(caller);
+    this.activeAt.set(sender.name, this.now());
     if (!body.trim()) throw new ApiError("empty_body", "Message body is empty");
     if (Buffer.byteLength(body) > MAX_BODY_BYTES)
       throw new ApiError("body_too_large", `Message body exceeds ${MAX_BODY_BYTES} bytes`);
@@ -178,15 +199,20 @@ export class Node {
     };
 
     if (device !== this.device) {
-      await this.network.send(device, agent, message);
-      return { id: message.id, to: message.to, recipient: "remote" };
+      const result = await this.network.send(device, agent, message, (recipient) => {
+        if (awake && !recipient.online) this.refuseIdle(message, recipient);
+      });
+      return { id: message.id, to: message.to, ...result };
     }
     if (agent === sender.name) throw new ApiError("self_send", "An agent cannot message itself");
+    // Before calling a recipient idle, make sure that it still exists.
+    const known = this.store.agent(agent);
+    if (known && this.state(known) === "idle") this.reap();
     const recipient = this.store.agent(agent);
     if (!recipient) {
       throw new ApiError(
         "unknown_agent",
-        `No agent named "${agent}" on this device. Run \`agent-message peers\` to see who is reachable.`,
+        `No agent named "${agent}" on this device; its session may have ended. Run \`agent-message peers\` to see who is reachable.`,
       );
     }
     if (!recipient.open)
@@ -194,9 +220,11 @@ export class Node {
         "agent_ended",
         `The session of "${agent}" has ended. Run \`agent-message peers\` to see who is reachable.`,
       );
+    const state = this.state(recipient);
+    if (awake && state === "idle") this.refuseIdle(message, recipient);
     this.store.addMessage(agent, message);
     this.wake(agent);
-    return { id: message.id, to: message.to, recipient: this.attachments.has(agent) ? "live" : "idle" };
+    return { id: message.id, to: message.to, recipient: state, harness: recipient.harness };
   }
 
   /**
@@ -206,6 +234,7 @@ export class Node {
   take(caller: Caller, turn?: "active" | "ending"): Message[] {
     const { name } = this.resolve(caller);
     const messages = this.store.takeMessages(name, this.now());
+    this.activeAt.set(name, this.now());
     // A session that is ending its turn with nothing to read goes idle; one that got messages carries on.
     if (turn === "active" || (turn === "ending" && messages.length)) this.busyUntil.set(name, this.now() + BUSY_MS);
     else if (turn === "ending") this.busyUntil.delete(name);
@@ -219,12 +248,19 @@ export class Node {
 
   /** Marks the named messages delivered once the caller's harness has persisted them. */
   ack(caller: Caller, ids: readonly string[]): number {
-    return this.store.ackMessages(this.resolve(caller).name, ids, this.now());
+    const { name } = this.resolve(caller);
+    this.activeAt.set(name, this.now());
+    return this.store.ackMessages(name, ids, this.now());
   }
 
   peers(): Api["peers"]["result"] {
     const local = this.agentInfos().map(
-      (info): Peer => ({ ...info, address: formatAddress(info.name, this.device), device: this.device }),
+      (info): Peer => ({
+        ...info,
+        state: this.state(info),
+        address: formatAddress(info.name, this.device),
+        device: this.device,
+      }),
     );
     return { device: this.device, peers: [...local, ...this.network.peers()] };
   }
@@ -301,6 +337,30 @@ export class Node {
     );
   }
 
+  private state({ name }: { name: string }): AgentState {
+    if (this.attachments.has(name)) return "live";
+    return this.now() < (this.busyUntil.get(name) ?? 0) ? "working" : "idle";
+  }
+
+  /** Refuses a message to an idle recipient, naming sessions that are awake where the recipient works. */
+  private refuseIdle({ from, to }: Message, recipient: Pick<AgentInfo, "harness" | "cwd">): never {
+    const { device } = parseAddress(to);
+    const others = this.peers()
+      .peers.filter((peer) => peer.device === device && peer.cwd === recipient.cwd)
+      .filter((peer) => peer.state !== "idle" && peer.address !== from)
+      .sort((a, b) => (b.activeAt ?? 0) - (a.activeAt ?? 0))
+      .slice(0, SUGGESTIONS)
+      .map((peer) => `\n  ${peer.address} (${peer.harness}, ${peer.state})`);
+    throw new ApiError(
+      "recipient_idle",
+      `Not sent: "${to}" (${recipient.harness}) is idle, so it would read the message only when its user next turns to it. ` +
+        "To leave the message for then, send it again with --idle." +
+        (others.length
+          ? ` If you meant another session, these are awake in the same directory:${others.join("")}`
+          : ""),
+    );
+  }
+
   /** Whether the session counts as existing: attached, or neither ended nor long forgotten. */
   private isOpen(agent: Agent): boolean {
     return this.attachments.has(agent.name) || (agent.open && agent.seenAt > this.now() - LISTED_MS);
@@ -308,6 +368,7 @@ export class Node {
 
   /** Closes an agent. It stays known if it has messages, so that the session finds them when it is resumed. */
   private finish(name: string): void {
+    this.activeAt.delete(name);
     const agent = this.store.agent(name);
     if (agent && !this.store.deleteAgentIfUnused(name)) this.store.saveAgent({ ...agent, open: false });
   }
@@ -337,7 +398,13 @@ export class Node {
     return this.store
       .agents()
       .filter((agent) => this.isOpen(agent))
-      .map(({ name, harness, cwd }) => ({ name, harness, cwd, online: this.attachments.has(name) }));
+      .map(({ name, harness, cwd, seenAt }) => ({
+        name,
+        harness,
+        cwd,
+        online: this.attachments.has(name),
+        activeAt: Math.max(seenAt, this.activeAt.get(name) ?? 0),
+      }));
   }
 }
 

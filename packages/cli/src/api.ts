@@ -13,7 +13,14 @@ export type ProcessRef = { pid: number; startedAt: number };
 
 export type Session = { harness: string; session: string; cwd: string; name?: string };
 
-export type Peer = AgentInfo & { address: string; device: string };
+/**
+ * `live`: an adapter is attached and wakes it. `working`: not attached, but in the middle of a turn, so it collects
+ * messages by itself. `idle`: neither, so it reads messages only once its user turns to it. Whether a session on
+ * another device is working is not known here; it counts as idle.
+ */
+export type AgentState = "live" | "working" | "idle";
+
+export type Peer = AgentInfo & { address: string; device: string; state: AgentState };
 
 export type DeviceStatus = { name: string; id: string; self: boolean; online: boolean };
 
@@ -43,9 +50,10 @@ export type Api = {
   end: { params: { harness: string; session: string }; result: Record<string, never> };
   whoami: { params: { caller: Caller }; result: { address: string } };
   send: {
-    params: { caller: Caller; to: string; body: string; replyTo?: string };
-    /** `live`: the recipient's session was woken. `idle`: it reads the message when next active. `remote`: queued for another device. */
-    result: { id: string; to: string; recipient: "live" | "idle" | "remote" };
+    /** With `awake`, the message is refused with `recipient_idle` if the recipient is known to be idle. */
+    params: { caller: Caller; to: string; body: string; replyTo?: string; awake?: boolean };
+    /** `offline`: queued until the other device connects. `unknown`: that device has not reported its agents yet. */
+    result: { id: string; to: string; recipient: AgentState | "offline" | "unknown"; harness?: string };
   };
   /**
    * Returns the caller's undelivered messages and marks them delivered. A harness hook also reports

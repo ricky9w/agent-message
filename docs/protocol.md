@@ -37,20 +37,20 @@ Body `{ "op": string, "params": object }`. The answer is `{ "result": ... }`, or
 `{ "error": { "code": string, "message": string } }` with status 400 for a refused request and 500
 for a fault in the node. The operations and their types are the `Api` type in `api.ts`:
 
-| Operation   | Purpose                                                                              |
-| ----------- | ------------------------------------------------------------------------------------ |
-| `ping`      | Version, process id and device name of the node.                                     |
-| `register`  | A harness session started or resumed. Returns its address and any waiting messages.  |
-| `end`       | A harness session ended. Applies once the session is no longer attached.             |
-| `whoami`    | The caller's address.                                                                |
-| `send`      | Send a message. The result says whether the recipient is `live`, `idle` or `remote`. |
-| `take`      | Return the caller's waiting messages and mark them delivered.                        |
-| `peek`      | Return the caller's waiting messages without marking them delivered.                 |
-| `ack`       | Mark named messages delivered once the caller's harness has persisted them.          |
-| `peers`     | Reachable agents on this device and, if networked, on the others.                    |
-| `sessions`  | Active local sessions for one `harness`, including their harness session ids.        |
-| `stop`      | Shut the node down.                                                                  |
-| `network.*` | Found, join, inspect and leave a network; approve and revoke devices.                |
+| Operation   | Purpose                                                                             |
+| ----------- | ----------------------------------------------------------------------------------- |
+| `ping`      | Version, process id and device name of the node.                                    |
+| `register`  | A harness session started or resumed. Returns its address and any waiting messages. |
+| `end`       | A harness session ended. Applies once the session is no longer attached.            |
+| `whoami`    | The caller's address.                                                               |
+| `send`      | Send a message. The result says what is known about the recipient.                  |
+| `take`      | Return the caller's waiting messages and mark them delivered.                       |
+| `peek`      | Return the caller's waiting messages without marking them delivered.                |
+| `ack`       | Mark named messages delivered once the caller's harness has persisted them.         |
+| `peers`     | Reachable agents on this device and, if networked, on the others.                   |
+| `sessions`  | Active local sessions for one `harness`, including their harness session ids.       |
+| `stop`      | Shut the node down.                                                                 |
+| `network.*` | Found, join, inspect and leave a network; approve and revoke devices.               |
 
 A **caller** is `{ as: name }`, or `{ harness, session }` for a harness session. A caller that is not
 yet known is registered on the spot, unless `managed: true` is set (which the CLI sets when
@@ -63,6 +63,13 @@ session's own agent.
 only this session. The session ends when the process does, and an attachment of the same process moves
 to this session. A session without a name yet may ask for one with `name`; `register` and `/attach` refuse
 it with `name_taken` while another open session holds it.
+
+The **state** of an agent is `live` if an adapter is attached and can wake it, `working` if it is in the
+middle of a turn and so collects messages by itself, and `idle` otherwise. Devices do not tell each other
+which agents are working; those count as idle elsewhere. The result of `send` carries the state, or
+`offline` if the other device is not connected, or `unknown` if it has not reported its agents yet. With
+`awake: true`, `send` refuses an idle recipient with `recipient_idle`. The CLI sets it for every message
+that is not an answer, unless `--idle` is given.
 
 `take` may carry `turn`: `"active"` from a hook that runs while the session is working, `"ending"`
 from one that runs as it is about to stop. The node uses it to decide whether the session needs to

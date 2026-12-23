@@ -13,8 +13,9 @@ description: Exchange messages with other coding agents on this machine or on th
 
 ```sh
 agent-message whoami                      # your own address
-agent-message peers                       # who you can reach: address, harness, live/idle, directory
-agent-message send <to> "<text>"          # send a message
+agent-message peers                       # who you can reach, most recently active first; --all for everyone
+agent-message send <to> "<text>"          # send a message; refused if the recipient is idle
+agent-message send <to> --idle "<text>"   # leave a message for an idle recipient
 agent-message send <to> --reply-to <id> "<text>"   # answer a message you received
 agent-message send <to> - < notes.md      # send a longer text from stdin
 agent-message inbox                       # print and clear messages waiting for you
@@ -37,8 +38,11 @@ a message back.
 
 ## Sending well
 
-- Run `agent-message peers` first if you do not know the recipient's address. `live` agents get the
-  message immediately; `idle` ones see it when their session next becomes active.
+- Take the recipient's address from a message it sent you, from your user, or from `agent-message peers`.
+  An address like `api-squat-ocean` belongs to one session and is of no use once that session has ended,
+  so do not reuse one from notes or from much earlier without checking `peers`.
+- `live` agents get the message at once and `working` ones shortly. An `idle` one reads it only when its
+  user turns to that session again, which may be never: use `--idle` only if that is good enough.
 - The recipient has none of your context. Say who you are, what you need, and include the paths,
   identifiers or findings they need to act. Agents on other devices cannot read your files.
 - When answering, pass `--reply-to <id>` so the recipient can match your answer to their message.

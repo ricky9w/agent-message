@@ -25,7 +25,7 @@ import {
   signRequest,
   verifyRoster,
 } from "@agent-message/protocol";
-import { ApiError, type NetworkStatus, type Peer } from "./api.ts";
+import { type Api, ApiError, type NetworkStatus, type Peer } from "./api.ts";
 import { saveIdentity } from "./identity.ts";
 import { RelayLink, Stop } from "./link.ts";
 import { log } from "./log.ts";
@@ -158,8 +158,16 @@ export class Network {
     this.store.clearNetwork();
   }
 
-  /** Encrypts a message for the device named `deviceName` and queues it for the relay. */
-  async send(deviceName: string, agent: string, message: Message): Promise<void> {
+  /**
+   * Encrypts a message for the device named `deviceName` and queues it for the relay. `check` sees the recipient
+   * as its device last reported it, and may throw to refuse the message. Returns what is known about the recipient.
+   */
+  async send(
+    deviceName: string,
+    agent: string,
+    message: Message,
+    check: (recipient: AgentInfo) => void,
+  ): Promise<Pick<Api["send"]["result"], "recipient" | "harness">> {
     const { roster } = this.requireJoined();
     const device = findDevice(roster, deviceName);
     if (!device)
@@ -168,17 +176,22 @@ export class Network {
         `No device named "${deviceName}" in this network. Run \`agent-message peers\`.`,
       );
     const known = this.directory.get(device.id);
-    if (known && !known.agents.some((info) => info.name === agent)) {
+    const recipient = known?.agents.find((info) => info.name === agent);
+    if (known && !recipient) {
       throw new ApiError(
         "unknown_agent",
         `No agent named "${agent}" on ${deviceName}. Run \`agent-message peers\` to see who is reachable.`,
       );
     }
+    if (recipient) check(recipient);
     const envelope = await this.seal({ type: "message", message }, device, {
       expires: message.sentAt + MESSAGE_TTL_MS,
     });
     this.store.addOutbox(envelope);
     this.link?.send({ t: "send", envelope });
+    if (!recipient) return { recipient: "unknown" };
+    const state = !this.online.has(device.id) ? "offline" : recipient.online ? "live" : "idle";
+    return { recipient: state, harness: recipient.harness };
   }
 
   /** Tells the connected devices which agents live here. Call whenever that changes. */
@@ -191,12 +204,11 @@ export class Network {
     return [...this.directory].flatMap(([id, { agents }]) => {
       const device = this.roster?.devices.get(id);
       if (!device) return [];
-      return agents.map((info) => ({
-        ...info,
-        online: info.online && this.online.has(id),
-        address: formatAddress(info.name, device.name),
-        device: device.name,
-      }));
+      return agents.map((info) => {
+        const online = info.online && this.online.has(id);
+        const address = formatAddress(info.name, device.name);
+        return { ...info, online, state: online ? "live" : "idle", address, device: device.name };
+      });
     });
   }
 
