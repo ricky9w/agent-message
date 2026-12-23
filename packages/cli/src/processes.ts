@@ -1,9 +1,12 @@
 import { basename } from "node:path";
-import type { ProcessRef } from "./api.ts";
+import type { HarnessProcess, ProcessRef } from "./api.ts";
 
 type Row = ProcessRef & { parent: number; command: string };
 
 const SHELLS = new Set(["sh", "bash", "zsh", "dash", "fish", "ksh"]);
+
+/** The commands `codex app-server` and `agy acp`, after any options: servers that hold several sessions at once. */
+const SERVER = /^\S+(\s+-\S+(\s+[^\s-]\S*)?)*\s+(app-server|acp)(\s|$)/;
 
 /** `ps` derives start times from the uptime on Linux, so two readings of one process may differ by a second. */
 const START_TOLERANCE_MS = 2_000;
@@ -44,20 +47,20 @@ const argumentsOf = (pid: number): string => ps("-o", "args=", "-p", String(pid)
 
 /**
  * The harness process that started a hook: the nearest ancestor that is not a shell. Going further up would
- * reach the session that this one was started from. Undefined for the Antigravity App and the Codex app server,
- * where one process serves many sessions and says nothing about a single one.
+ * reach the session that this one was started from. Undefined for the Antigravity App, whose conversations
+ * outlive its process.
  */
 export function owningProcess(
   harness: string,
   from: number,
   processes = listProcesses(),
   args = argumentsOf,
-): ProcessRef | undefined {
+): HarnessProcess | undefined {
   let row = processes.get(from);
   while (row && SHELLS.has(row.command)) row = processes.get(row.parent);
   if (!row || (harness === "antigravity" && row.command !== "agy")) return undefined;
-  if (harness === "codex" && /\sapp-server\b/.test(args(row.pid))) return undefined;
-  return { pid: row.pid, startedAt: row.startedAt };
+  const shared = harness !== "claude" && SERVER.test(args(row.pid));
+  return { pid: row.pid, startedAt: row.startedAt, ...(shared ? { shared } : {}) };
 }
 
 /** Whether both name the same process, and not one that got the id of another. */

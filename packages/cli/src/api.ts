@@ -11,6 +11,9 @@ export type Caller = { as?: string; harness?: string; session?: string; managed?
 /** A process, told apart from a later one with the same id by when it started (milliseconds since the Unix epoch). */
 export type ProcessRef = { pid: number; startedAt: number };
 
+/** The process a harness session runs in. `shared` if it may run other sessions at the same time. */
+export type HarnessProcess = ProcessRef & { shared?: boolean };
+
 export type Session = { harness: string; session: string; cwd: string; name?: string };
 
 /**
@@ -44,8 +47,8 @@ export type NetworkStatus =
 /** Requests the node answers on its Unix socket, as `POST /rpc` with `{ op, params }`. */
 export type Api = {
   ping: { params: Record<string, never>; result: { version: string; pid: number; device: string } };
-  /** A harness session started or resumed. `process` is the harness process, if it runs one session at a time. */
-  register: { params: Session & { process?: ProcessRef }; result: { address: string; messages: Message[] } };
+  /** A harness session started or resumed. `process` is the harness process, if the session ends with it. */
+  register: { params: Session & { process?: HarnessProcess }; result: { address: string; messages: Message[] } };
   /** A harness session ended. */
   end: { params: { harness: string; session: string }; result: Record<string, never> };
   whoami: { params: { caller: Caller }; result: { address: string } };
@@ -68,7 +71,7 @@ export type Api = {
   /** Active local sessions for one harness, including their harness session ids (for harness-wide bridges). */
   sessions: {
     params: { harness: string };
-    result: { sessions: { name: string; session: string; cwd: string; online: boolean }[] };
+    result: { sessions: { name: string; session: string; cwd: string; online: boolean; process?: ProcessRef }[] };
   };
   stop: { params: Record<string, never>; result: Record<string, never> };
   "network.status": { params: Record<string, never>; result: NetworkStatus };

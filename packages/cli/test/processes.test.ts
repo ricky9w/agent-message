@@ -21,10 +21,16 @@ test("a hook belongs to the nearest process that is not a shell", () => {
   expect(owningProcess("claude", 999, processes)).toBeUndefined();
 });
 
-test("a process that serves many sessions stands for none of them", () => {
+test("a server is known to hold several sessions, and the App stands for none", () => {
   expect(owningProcess("antigravity", 210, processes)).toBeUndefined();
-  expect(owningProcess("codex", 140, processes, () => "codex exec hello")?.pid).toBe(140);
-  expect(owningProcess("codex", 140, processes, () => "/opt/codex app-server --listen unix://")).toBeUndefined();
+  const shared = (harness: string, pid: number, args: string) =>
+    Boolean(owningProcess(harness, pid, processes, () => args)?.shared);
+  expect(shared("codex", 140, "/opt/codex app-server --listen unix://")).toBe(true);
+  expect(shared("codex", 140, "codex -c model=x app-server")).toBe(true);
+  expect(shared("antigravity", 130, "agy acp")).toBe(true);
+  expect(shared("antigravity", 130, "agy --agent x acp --add-dir /work")).toBe(true);
+  expect(shared("codex", 140, "codex exec look at the app-server")).toBe(false);
+  expect(shared("antigravity", 130, "agy")).toBe(false);
 });
 
 test("a process is recognised by its id and its start", () => {

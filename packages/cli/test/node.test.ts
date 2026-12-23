@@ -243,6 +243,24 @@ test("a process without a channel also has one session at a time", () => {
   expect(names()).toEqual(["reviewer"]);
 });
 
+test("sessions of a server process live side by side and end with it", () => {
+  const agy = (session: string) => ({ harness: "antigravity", session, cwd: "/work/app" });
+  const process = { ...start(10), shared: true };
+  const both = [node.register({ ...agy("c1"), process }).name, node.register({ ...agy("c2"), process }).name];
+  expect(names().sort()).toEqual(both.sort());
+  running.delete(10);
+  node.reap();
+  expect(names()).toEqual([]);
+});
+
+test("attaching again is no activity", () => {
+  node.register(claude("s1", { name: "bob" }));
+  const registered = now;
+  now += 60 * MINUTE;
+  attach("s1", 10);
+  expect(node.peers().peers[0]).toMatchObject({ name: "bob", online: true, activeAt: registered });
+});
+
 test("a channel that reconnects finds the session its process has moved on to", async () => {
   const channel = attach("s1", 4242, "bob");
   node.end("claude", "s1");

@@ -12,7 +12,7 @@ export type Agent = {
   open: boolean;
   /** When the session last registered, in milliseconds since the Unix epoch. */
   seenAt: number;
-  /** The harness process the session was started in, if that process runs one session at a time. */
+  /** The harness process the session was started in, if the session ends with it. */
   process?: ProcessRef;
 };
 

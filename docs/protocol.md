@@ -59,9 +59,10 @@ registered only by its harness adapter (`register` or `POST /attach`); an unregi
 managed session is refused instead of registered, and may carry `as` only when `as` names that
 session's own agent.
 
-`register` may carry `process`, the process id and start time of the harness process, if that process runs
-one session at a time. The session ends when the process does. A session that the process had before ends,
-and passes its attachment on, as well as its name if the new session has none yet. A session without a name yet may ask for one with `name`; `register` and `/attach` refuse
+`register` may carry `process`, the process id and start time of the harness process, if the
+session ends with that process, and `shared: true` in it if the process may run several sessions at once.
+Otherwise a session that the process had before ends, and passes its attachment on, as well as its name if
+the new session has none yet. A session without a name yet may ask for one with `name`; `register` and `/attach` refuse
 it with `name_taken` while another open session holds it.
 
 The **state** of an agent is `live` if an adapter is attached and can wake it, `working` if it is in the

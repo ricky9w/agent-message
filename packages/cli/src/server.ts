@@ -26,6 +26,7 @@ export async function runNode(): Promise<void> {
   const node = new Node(store, await loadIdentity(identityPath));
   await node.network.start();
   node.prune();
+  node.reap();
   const timers = [setInterval(() => node.prune(), PRUNE_INTERVAL_MS), setInterval(() => node.reap(), REAP_INTERVAL_MS)];
 
   const stop = () => {
