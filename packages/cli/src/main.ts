@@ -18,6 +18,7 @@ Messaging
   send <to> [text]        Send a message; reads the text from stdin when omitted or "-"
       --reply-to <id>       Mark it as the answer to an earlier message
       --idle                Leave a first message for a session that is idle
+      --quiet               For information only: do not wake the recipient
   inbox                   Print and clear the messages waiting for you
   peers                   List the agents you can reach, the most recently active first
       --all                 List all of them
@@ -52,6 +53,7 @@ const { values: flags, positionals } = parseArgs({
     "reply-to": { type: "string" },
     "device-name": { type: "string" },
     idle: { type: "boolean" },
+    quiet: { type: "boolean" },
     all: { type: "boolean" },
     json: { type: "boolean" },
     help: { type: "boolean", short: "h" },
@@ -208,10 +210,13 @@ async function main(): Promise<void> {
       const body = second === undefined || second === "-" ? await Bun.stdin.text() : second;
       const replyTo = flags["reply-to"];
       // Whoever asked something is owed the answer, awake or not.
-      const result = await rpc("send", { caller: caller(), to, body, replyTo, awake: !flags.idle && !replyTo });
+      const awake = !flags.idle && !replyTo;
+      const { quiet } = flags;
+      const result = await rpc("send", { caller: caller(), to, body, replyTo, awake, quiet });
+      const unwoken = "The recipient is not woken for it and reads it when its session is next active.";
       const outcome = {
-        live: "The recipient is live and is being notified.",
-        working: "The recipient is working and reads it shortly.",
+        live: quiet ? unwoken : "The recipient is live and is being notified.",
+        working: quiet ? unwoken : "The recipient is working and reads it shortly.",
         idle: "The recipient is idle and reads it when its session is next active.",
         offline: "The other device is offline and gets it when it reconnects.",
         unknown: "It is on its way to the other device.",

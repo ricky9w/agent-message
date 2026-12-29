@@ -20,11 +20,15 @@ type Message = {
   to: string; // agent@device
   body: string; // text, at most 64 KiB of UTF-8
   replyTo?: string; // id of the message this one answers
+  quiet?: boolean; // true if the recipient must not be woken for it; absent otherwise
   sentAt: number; // milliseconds since the Unix epoch, sender's clock
 };
 ```
 
 An undelivered message is dropped seven days after `sentAt`.
+
+A **quiet** message is for information only. It neither wakes its recipient nor keeps it running, and is
+otherwise delivered like any other. A node that does not know the field treats the message as a normal one.
 
 ## Local API
 
@@ -73,22 +77,29 @@ middle of a turn and so collects messages by itself, and `idle` otherwise. Devic
 which agents are working; those count as idle elsewhere. The result of `send` carries the state, or
 `offline` if the other device is not connected, or `unknown` if it has not reported its agents yet. With
 `awake: true`, `send` refuses an idle recipient with `recipient_idle`. The CLI sets it for every message
-that is not an answer, unless `--idle` is given.
+that is not an answer, unless `--idle` is given. `quiet: true` sends a quiet message; whether an idle recipient
+is refused does not depend on it.
 
 `take` may carry `turn`: `"active"` from a hook that runs while the session is working, `"ending"`
 from one that runs as it is about to stop. The node uses it to decide whether the session needs to
-be woken for later messages.
+be woken for later messages. Messages returned for `"ending"` keep the session running, so if only quiet
+ones are waiting, that `take` returns none and they stay undelivered until the next one.
 
 ### `POST /attach`
 
 Body: a session (`harness`, `session`, `cwd`, optional `name`) and `pid`, the process id of the
 harness. The response stays open and carries one JSON object per line, with empty lines as keepalive:
 
-| Event                               | Meaning                                                                     |
-| ----------------------------------- | --------------------------------------------------------------------------- |
-| `{ "type": "attached", "address" }` | First event.                                                                |
-| `{ "type": "wake", "pending" }`     | Messages are waiting and the session looks idle. Prompt it to collect them. |
-| `{ "type": "superseded" }`          | Another attachment replaced this one. The client must not attach again.     |
+| Event                               | Meaning                                                                        |
+| ----------------------------------- | ------------------------------------------------------------------------------ |
+| `{ "type": "attached", "address" }` | First event.                                                                   |
+| `{ "type": "wake", "pending" }`     | Messages are waiting and the session looks idle. Prompt it to collect them.    |
+| `{ "type": "notice", "pending" }`   | Quiet messages are waiting. Record them if you can; do not prompt the session. |
+| `{ "type": "superseded" }`          | Another attachment replaced this one. The client must not attach again.        |
+
+`pending` counts all waiting messages, quiet or not. A `notice` is sent when a quiet message arrives, also while
+the session is busy, and on attaching if quiet messages are waiting and no `wake` is sent. Clients ignore events
+of a type they do not know.
 
 A client whose stream ends for any other reason reattaches, with a delay that doubles from one
 second to one minute and is reset only after a connection has lasted thirty seconds.

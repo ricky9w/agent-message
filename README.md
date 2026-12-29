@@ -100,6 +100,7 @@ The same commands work from a terminal, with `--as <name>` to say who you are:
 ```sh
 agent-message peers                                  # who is reachable, most recently active first
 agent-message send reviewer "PR 42 is ready" --as me # refused if reviewer is idle; add --idle to leave it
+agent-message send reviewer "v1.2 is live" --quiet --as me   # for information only: does not wake reviewer
 agent-message inbox --as me                          # read replies
 ```
 
@@ -134,6 +135,9 @@ A session that is idle sees nothing until one of those happens, unless it can be
 so they read messages soon) or `idle`. It lists the 20 most recently active on each device; `--all` lists
 the rest. A first message to an idle session is refused unless it is sent with `--idle`, so that nothing
 ends up in a session that nobody will turn to again. Answers (`--reply-to`) are always sent.
+
+A message sent with `--quiet` wakes nobody and does not keep a session from stopping. The recipient sees it
+when it is next active.
 
 ## Across devices
 

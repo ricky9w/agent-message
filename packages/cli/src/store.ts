@@ -182,10 +182,14 @@ export class Store {
     return run(ids);
   }
 
-  pendingCount(recipient: string): number {
+  /** Counts the agent's undelivered messages, and how many of them are quiet. */
+  pendingCount(recipient: string): { all: number; quiet: number } {
     return this.db
-      .query<{ n: number }, [string]>("SELECT count(*) AS n FROM messages WHERE recipient = ? AND delivered_at IS NULL")
-      .get(recipient)!.n;
+      .query<{ all: number; quiet: number }, [string]>(
+        `SELECT count(*) AS "all", count(*) FILTER (WHERE json_extract(message, '$.quiet') = 1) AS quiet
+         FROM messages WHERE recipient = ? AND delivered_at IS NULL`,
+      )
+      .get(recipient)!;
   }
 
   // Outbox

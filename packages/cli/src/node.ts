@@ -170,7 +170,7 @@ export class Node {
     previous?.close();
     this.attachments.set(agent.name, attachment);
     attachment.send({ type: "attached", address: formatAddress(agent.name, this.device) });
-    this.wake(agent.name);
+    if (!this.wake(agent.name)) this.notice(agent.name);
     this.network.announce();
     return {
       agent,
@@ -190,12 +190,15 @@ export class Node {
     return { address: formatAddress(this.resolve(caller).name, this.device) };
   }
 
-  /** Sends a message. With `awake`, a recipient that is known to be idle is refused instead of getting it some day. */
+  /**
+   * Sends a message. With `awake`, a recipient that is known to be idle is refused instead of getting it some day.
+   * With `quiet`, the recipient is not woken for it.
+   */
   async send(
     caller: Caller,
     to: string,
     body: string,
-    { replyTo, awake }: Pick<Api["send"]["params"], "replyTo" | "awake"> = {},
+    { replyTo, awake, quiet }: Pick<Api["send"]["params"], "replyTo" | "awake" | "quiet"> = {},
   ): Promise<Api["send"]["result"]> {
     const sender = this.resolve(caller);
     this.activeAt.set(sender.name, this.now());
@@ -209,6 +212,7 @@ export class Node {
       to: formatAddress(agent, device),
       body,
       ...(replyTo ? { replyTo } : {}),
+      ...(quiet ? { quiet: true } : {}),
       sentAt: this.now(),
     };
 
@@ -237,7 +241,7 @@ export class Node {
     const state = this.state(recipient);
     if (awake && state === "idle") this.refuseIdle(message, recipient);
     this.store.addMessage(agent, message);
-    this.wake(agent);
+    this.push(agent, message);
     return { id: message.id, to: message.to, recipient: state, harness: recipient.harness };
   }
 
@@ -245,12 +249,13 @@ export class Node {
    * Hands the caller its waiting messages. Delivery always happens this way, by the session asking,
    * so a message is never marked delivered on the strength of a push that the harness may have dropped.
    * A session that has ended gets nothing: its messages wait until it is resumed.
+   * Messages handed over as a turn ends make the session carry on, so quiet ones alone wait for its next turn.
    */
   take(caller: Caller, turn?: "active" | "ending"): Message[] {
     if (caller.harness && caller.session && this.ended.has(sessionKey(caller.harness, caller.session)))
       throw new ApiError("session_ended", "This session has ended. Its messages wait until it is resumed.");
     const { name } = this.resolve(caller);
-    const messages = this.store.takeMessages(name, this.now());
+    const messages = turn === "ending" && !this.hasLoudMessages(name) ? [] : this.store.takeMessages(name, this.now());
     this.activeAt.set(name, this.now());
     // A session that is ending its turn with nothing to read goes idle; one that got messages carries on.
     if (turn === "active" || (turn === "ending" && messages.length)) this.busyUntil.set(name, this.now() + BUSY_MS);
@@ -312,14 +317,35 @@ export class Node {
   private receive(message: Message): void {
     const { agent } = parseAddress(message.to);
     if (!this.store.agent(agent)) return;
-    if (this.store.addMessage(agent, message)) this.wake(agent);
+    if (this.store.addMessage(agent, message)) this.push(agent, message);
   }
 
-  /** Prompts an attached, idle session to collect its messages. A busy one picks them up through its hooks. */
-  private wake(name: string): void {
-    const pending = this.store.pendingCount(name);
-    if (pending && this.now() >= (this.busyUntil.get(name) ?? 0))
-      this.attachments.get(name)?.send({ type: "wake", pending });
+  /** Tells an attached session about a message that was just stored for it. */
+  private push(name: string, { quiet }: Message): void {
+    if (quiet) this.notice(name);
+    else this.wake(name);
+  }
+
+  /**
+   * Prompts an attached, idle session to collect its messages, unless all of them are quiet. A busy one picks them
+   * up through its hooks. Returns whether the session was to be woken.
+   */
+  private wake(name: string): boolean {
+    if (!this.hasLoudMessages(name) || this.now() < (this.busyUntil.get(name) ?? 0)) return false;
+    this.attachments.get(name)?.send({ type: "wake", pending: this.store.pendingCount(name).all });
+    return true;
+  }
+
+  /** Lets an adapter record waiting quiet messages. This prompts nothing, so it does not matter if the session is busy. */
+  private notice(name: string): void {
+    const { all, quiet } = this.store.pendingCount(name);
+    if (quiet) this.attachments.get(name)?.send({ type: "notice", pending: all });
+  }
+
+  /** Whether any waiting message is worth waking the session or keeping it running for. */
+  private hasLoudMessages(name: string): boolean {
+    const { all, quiet } = this.store.pendingCount(name);
+    return all > quiet;
   }
 
   private resolve(caller: Caller): Agent {

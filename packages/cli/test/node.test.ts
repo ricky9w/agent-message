@@ -453,6 +453,66 @@ test("peek reads without marking delivered or suppressing wake; ack confirms nam
   expect(node.take(self)).toEqual([]);
 });
 
+test("a quiet message is announced without waking the session; an adapter peeks and acks it", async () => {
+  const bob = attach("s1", 10, "bob");
+  const self = { harness: "claude", session: "s1" };
+  const { id, recipient } = await node.send({ as: "alice" }, "bob", "release is live", { quiet: true });
+  expect(recipient).toBe("live");
+  expect(bob.events.slice(1)).toEqual([{ type: "notice", pending: 1 }]);
+  expect(node.peek(self)).toMatchObject([{ id, body: "release is live", quiet: true }]);
+
+  // It does not make the session count as busy: a normal message still wakes it, and does not carry the field.
+  const loud = await node.send({ as: "alice" }, "bob", "release failed", { quiet: false });
+  expect(bob.events.slice(2)).toEqual([{ type: "wake", pending: 2 }]);
+  expect(node.peek(self)[1]).not.toHaveProperty("quiet");
+
+  // Nor does a quiet message wake it when a normal one is still unread.
+  const second = await node.send({ as: "alice" }, "bob", "all done", { quiet: true });
+  expect(bob.events.slice(3)).toEqual([{ type: "notice", pending: 3 }]);
+
+  expect(node.ack(self, [id, loud.id, second.id])).toBe(3);
+  expect(node.peek(self)).toEqual([]);
+});
+
+test("quiet messages do not keep a turn from ending and are read in the next one", async () => {
+  const bob = attach("s1", 10, "bob");
+  const self = { harness: "claude", session: "s1" };
+  const bodies = (turn: "active" | "ending") => node.take(self, turn).map((message) => message.body);
+  node.take(self, "active");
+  await node.send({ as: "alice" }, "bob", "one", { quiet: true });
+  expect(bob.events.at(-1)).toEqual({ type: "notice", pending: 1 });
+  expect(bodies("ending")).toEqual([]);
+
+  // The session went idle, so a normal message wakes it, and it gets both.
+  await node.send({ as: "alice" }, "bob", "two");
+  expect(bob.events.at(-1)).toEqual({ type: "wake", pending: 2 });
+  expect(bodies("active")).toEqual(["one", "two"]);
+
+  // While it is working, it reads quiet messages like any other.
+  await node.send({ as: "alice" }, "bob", "three", { quiet: true });
+  expect(bodies("active")).toEqual(["three"]);
+
+  // A turn that goes on for a normal message takes the quiet ones along.
+  await node.send({ as: "alice" }, "bob", "four", { quiet: true });
+  await node.send({ as: "alice" }, "bob", "five");
+  expect(bodies("ending")).toEqual(["four", "five"]);
+  expect(bob.wakes()).toBe(1);
+});
+
+test("quiet mail that arrived before attaching is announced, and wakes only together with normal mail", async () => {
+  node.register(claude("s1", { name: "bob" }));
+  await node.send({ as: "alice" }, "bob", "one", { quiet: true });
+  expect(attach("s1", 10).events.slice(1)).toEqual([{ type: "notice", pending: 1 }]);
+  await node.send({ as: "alice" }, "bob", "two");
+  expect(attach("s1", 10).events.slice(1)).toEqual([{ type: "wake", pending: 2 }]);
+});
+
+test("a quiet message to an idle recipient is refused like any other", async () => {
+  node.register(claude("s1", { name: "bob" }));
+  const send = node.send({ as: "alice" }, "bob", "hi", { quiet: true, awake: true });
+  await expect(send).rejects.toThrow("is idle");
+});
+
 test("managed callers resolve only registered open sessions and cannot spoof --as", async () => {
   const main = { harness: "host-app", session: "main-1", managed: true };
   const thread = { harness: "host-app", session: "thread-9", managed: true };
