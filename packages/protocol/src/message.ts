@@ -12,6 +12,8 @@ export type Message = {
   body: string;
   /** Id of the message this one answers. */
   replyTo?: string;
+  /** For information only: the recipient is neither woken for it nor kept from ending its turn. Absent if not. */
+  quiet?: boolean;
   /** Milliseconds since the Unix epoch, by the sending device's clock. */
   sentAt: number;
 };

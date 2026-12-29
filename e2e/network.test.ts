@@ -11,6 +11,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { NetworkStatus } from "../packages/cli/src/api.ts";
+import { createClient } from "../packages/cli/src/client.ts";
 import { until } from "../packages/cli/test/until.ts";
 
 const root = join(import.meta.dir, "..");
@@ -149,6 +150,22 @@ test("two devices pair through the relay and their agents exchange messages", as
     return messages.length && messages;
   }, "alice to receive the reply");
   expect(reply).toMatchObject([{ replyTo: sent.id, body: "got it" }]);
+
+  // Attached, bob is woken for a normal message but only given notice of a quiet one.
+  const client = createClient({ home: join(scratch, "beta") });
+  const detach = new AbortController();
+  const bob = { harness: "cli", session: "bob", cwd: "", name: "bob", pid: 0 };
+  const events = client.attach(bob, detach.signal);
+  expect((await events.next()).value).toEqual({ type: "attached", address: "bob@beta" });
+  await alpha.run("send", "bob@beta", "release is live", "--quiet", "--idle", "--as", "alice");
+  expect((await events.next()).value).toEqual({ type: "notice", pending: 1 });
+  const { messages } = await client.rpc("peek", { caller: { as: "bob" } });
+  expect(messages).toMatchObject([{ from: "alice@alpha", body: "release is live", quiet: true }]);
+  expect(await client.rpc("ack", { caller: { as: "bob" }, ids: [messages[0]!.id] })).toEqual({ acked: 1 });
+  await alpha.run("send", "bob@beta", "release failed", "--idle", "--as", "alice");
+  expect((await events.next()).value).toEqual({ type: "wake", pending: 1 });
+  expect((await client.rpc("take", { caller: { as: "bob" } })).messages[0]).not.toHaveProperty("quiet");
+  detach.abort();
 
   // Unknown agents and devices are refused at the sender.
   expect((await alpha.run("send", "nobody@beta", "hi", "--as", "alice")).stderr).toContain(

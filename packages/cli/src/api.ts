@@ -53,14 +53,18 @@ export type Api = {
   end: { params: { harness: string; session: string }; result: Record<string, never> };
   whoami: { params: { caller: Caller }; result: { address: string } };
   send: {
-    /** With `awake`, the message is refused with `recipient_idle` if the recipient is known to be idle. */
-    params: { caller: Caller; to: string; body: string; replyTo?: string; awake?: boolean };
+    /**
+     * With `awake`, the message is refused with `recipient_idle` if the recipient is known to be idle.
+     * With `quiet`, the recipient is not woken for it.
+     */
+    params: { caller: Caller; to: string; body: string; replyTo?: string; awake?: boolean; quiet?: boolean };
     /** `offline`: queued until the other device connects. `unknown`: that device has not reported its agents yet. */
     result: { id: string; to: string; recipient: AgentState | "offline" | "unknown"; harness?: string };
   };
   /**
    * Returns the caller's undelivered messages and marks them delivered. A harness hook also reports
    * where the session's turn stands: `active` while it is working, `ending` when it is about to go idle.
+   * If only quiet messages are waiting, `ending` returns none and leaves them for later.
    */
   take: { params: { caller: Caller; turn?: "active" | "ending" }; result: { messages: Message[] } };
   /** Lists the caller's undelivered messages in arrival order without marking them delivered. */
@@ -89,6 +93,8 @@ export type AttachEvent =
   | { type: "attached"; address: string }
   /** Messages are waiting and the session looks idle: prompt it to collect them. */
   | { type: "wake"; pending: number }
+  /** Quiet messages are waiting: they may be recorded in the session, but it must not be prompted for them. */
+  | { type: "notice"; pending: number }
   /** Another process attached as the same agent. The receiver must not attach again. */
   | { type: "superseded" };
 

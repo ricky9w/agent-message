@@ -176,6 +176,29 @@ try {
     throw new Error(\`unexpected ack results: \${JSON.stringify({ acked, peek3 })}\`);
   }
 
+  // A quiet message is announced instead of waking, and is recorded the same way: notice -> peek -> ack -> empty.
+  const quiet = await runCli(["send", "host-app", "release is live", "--quiet", "--as", "reviewer"], {});
+  if (quiet.code !== 0 || !quiet.stdout.includes("not woken")) {
+    throw new Error(\`unexpected quiet send: \${JSON.stringify(quiet)}\`);
+  }
+  const notice = await stream.next();
+  if (notice.done || notice.value.type !== "notice" || notice.value.pending !== 1) {
+    throw new Error(\`expected notice event, got \${JSON.stringify(notice)}\`);
+  }
+  const peek4 = await client.rpc("peek", { caller });
+  if (peek4.messages.length !== 1 || peek4.messages[0]?.quiet !== true) {
+    throw new Error(\`unexpected quiet peek: \${JSON.stringify(peek4)}\`);
+  }
+  await client.rpc("ack", { caller, ids: [peek4.messages[0]!.id] });
+
+  // The next event is the wake of the next normal message, so nothing else was sent in between.
+  await runCli(["send", "host-app", "release failed", "--as", "reviewer"], {});
+  const next = await stream.next();
+  const peek5 = await client.rpc("peek", { caller });
+  if (next.done || next.value.type !== "wake" || next.value.pending !== 1 || "quiet" in peek5.messages[0]!) {
+    throw new Error(\`expected wake event, got \${JSON.stringify({ next, peek5 })}\`);
+  }
+
   console.log(JSON.stringify({ ok: true, address: first.value.address }));
 } finally {
   abort.abort();

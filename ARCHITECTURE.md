@@ -76,6 +76,12 @@ which then collects its mail as usual. The node considers a session busy from it
 until a hook reports the turn ending with nothing left to read, or for ten minutes at most, and does
 not wake busy sessions.
 
+**Quiet messages.** A message sent with `--quiet` is for information only. It causes a notice event instead of
+a wake event, and a turn that ends with nothing but quiet messages waiting is allowed to end. Adapters that
+write to the transcript themselves `peek` on a notice, record the messages marked `quiet` without starting a
+turn, and `ack` them. The channel and the sidecar have no way to do that and ignore the notice for a session,
+which then collects the messages through its hooks when it is next active.
+
 **One attachment per agent.** A newer attachment replaces the older one, which is told that it was
 superseded and must not attach again.
 

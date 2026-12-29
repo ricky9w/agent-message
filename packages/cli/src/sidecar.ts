@@ -706,7 +706,8 @@ export async function sidecar(): Promise<void> {
         const self = { ...bridgeCaller, name: bridgeName, pid: process.pid };
         for await (const event of attach(self, shutdown.signal)) {
           if (event.type === "superseded") return;
-          if (event.type === "attached" || event.type === "wake") drain();
+          // The bridge has no turn that a quiet request could disturb.
+          drain();
         }
       } catch (error) {
         if (!shutdown.signal.aborted) {
