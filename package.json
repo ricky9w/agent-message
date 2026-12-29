@@ -13,13 +13,13 @@
     "build": "bun run --cwd packages/cli build",
     "dev": "bun packages/cli/src/main.ts"
   },
-  "packageManager": "bun@1.4.4",
+  "packageManager": "bun@1.5.0",
   "engines": {
     "bun": ">=1.4.4"
   },
   "devDependencies": {
     "@biomejs/biome": "^2.6.8",
-    "@types/bun": "^1.4.4",
+    "@types/bun": "^1.5.0",
     "typescript": "^7.0.2"
   },
   "license": "MIT"
