@@ -56,6 +56,8 @@ export class Network {
   private readonly online = new Set<string>();
   /** The latest agent list each device sent. */
   private readonly directory = new Map<string, { agents: AgentInfo[]; at: number }>();
+  /** The `at` of the last agent list this device sent. */
+  private announcedAt = 0;
 
   constructor(
     private readonly store: Store,
@@ -300,7 +302,9 @@ export class Network {
     const device = this.roster?.devices.get(id);
     if (!device || !this.link?.connected) return;
     const now = this.now();
-    const payload: Payload = { type: "agents", agents: this.handlers.agents(), at: now };
+    // Receivers order lists by `at` alone, and several can be made within one millisecond.
+    this.announcedAt = Math.max(now, this.announcedAt + 1);
+    const payload: Payload = { type: "agents", agents: this.handlers.agents(), at: this.announcedAt };
     this.link.send({
       t: "send",
       envelope: await this.seal(payload, device, { expires: now + 60_000, ephemeral: true }),
