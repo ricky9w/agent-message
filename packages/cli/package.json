@@ -1,6 +1,6 @@
 {
   "name": "@ricky9w/agent-message",
-  "version": "0.3.0",
+  "version": "0.3.1",
   "description": "Messaging between coding agents, on one machine or across your devices.",
   "license": "MIT",
   "type": "module",
