@@ -182,7 +182,9 @@ type Payload = { type: "message"; message: Message } | { type: "agents"; agents:
 A receiver accepts a message only if the device part of `message.from` is the sending device's name
 and the device part of `message.to` is its own. Message ids make redelivery harmless. An agent list
 replaces any earlier list from that device with a smaller `at`; it is sent as an ephemeral envelope
-whenever the list changes or another device comes online.
+whenever the list changes or another device comes online. Lists may arrive out of order, so `at` is
+the sender's clock in milliseconds, raised where necessary to be greater than in every list it sent
+before.
 
 **Forward secrecy.** This scheme does not provide forward secrecy.
 
